@@ -205,6 +205,11 @@ const OK_DOMAINS = [
   'example.com', 'example.net', 'example.org',
   // 文档里确实引用到的公开站点（想加之前先问：这个域名真的非写出来不可吗？）
   'deepseek.com', 'claude.ai', 'no-color.org', 'nodejs.org',
+  // ★ `README*.md` 头部的徽章全部指向 shields.io：地址里带的是**仓库名与
+  //   徽章文本**，没有密钥、没有内网信息，也不回传任何东西——它是**被读**的
+  //   图片源，不是我们发请求的目标。放进白名单是为了让"徽章"这件事不必
+  //   为了过闸而假装不存在。
+  'shields.io',
   // `docs/design*.md` 里引用的两份第三方实现与它们的站点
   'github.com', 'ccswitch.io',
   // 测试夹具里的"攻击者"与短名

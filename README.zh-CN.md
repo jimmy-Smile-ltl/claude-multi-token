@@ -1,24 +1,71 @@
-# claude-multi-token（`cmt`）
+<div align="center">
 
-**一个会话，一个 token。**
+# claude-multi-token
 
-[English →](./README.md)
+**一个会话，一个 token。** 每个目录一份 Claude Code 身份。
 
-> **状态：已归档（2026 年 11 月）。** 本项目停止开发。以 MIT 协议原样发布，供参考设计与代码。
-> 没有维护、没有路线图，也不保证仍适配当前版本的 Claude Code。
-> 请把它当作一份**带可执行证据的设计文档**来读。
+[![License: MIT](https://img.shields.io/badge/license-MIT-2f6f8f.svg)](LICENSE)
+[![Node.js ≥ 18](https://img.shields.io/badge/node-%E2%89%A5%2018-3c873a.svg)](package.json)
+[![Dependencies: 0](https://img.shields.io/badge/dependencies-0-3c873a.svg)](package.json)
+[![Platforms: Windows · macOS · Linux](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-555.svg)](#平台支持)
+[![GitHub stars](https://img.shields.io/github/stars/jimmy-Smile-ltl/claude-multi-token?color=555)](https://github.com/jimmy-Smile-ltl/claude-multi-token/stargazers)
 
-把「一台电脑只有一套全局环境变量」变成「按路径解析的配置」：
-`cmt run` 在哪个目录跑，就自动给新开的 Claude Code 会话套用那个目录该用的
-token / apiUrl / model。
+[English](./README.md) · 中文 · [设计文档](./docs/design.zh-CN.md) · [命令一览](#命令一览)
 
-零运行时依赖，Node ≥ 18，Windows / macOS / Linux。
+<img src="./docs/assets/web-console.png" alt="cmt 网页控制台：一行一个目录，每个目录已经解析到自己的 token、中转端点与模型" width="100%">
+<sub>裸跑 <code>cmt</code> 打开的就是这个控制台——一行一个目录，每个目录已经解析到自己的 token、端点与模型。</sub>
 
-> **懒得读文档？** 在终端里裸敲 `cmt`——它开一个本地**网页控制台**：下拉列表和勾选框组成的
-> 表单。选目录、输 token、拉模型清单，**一次写好两处配置**；模型优先级靠勾选 + `↑` `↓` 调序。
-> 那个窗口是 `cmt` 自己的——只绑 `127.0.0.1`，别的机器访问不到。
-> 更习惯终端？`cmt ui` 开全屏**面板**（方向键；SSH 下能用的是它）。非 TTY 时裸 `cmt` 退回
-> 打印用法、**退出 0**，脚本一个字都不受影响。
+</div>
+
+Claude Code 只认一套环境变量：`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、
+`ANTHROPIC_MODEL`……一台电脑，一个账号、一个中转站、一个模型。
+
+`cmt` 把这套变量变成 **按目录解析**。在 `D:/work/client-a` 里跑 `cmt run`，开出来的会话接
+A 的 key；在 `client-b` 里跑，接 B 的。两个可以同时开着，各有各的 profile、会话历史和额度。
+
+```bash
+cmt bind D:/work/client-a --token corp        # 这棵子树 → corp
+cmt bind D:/work/client-b --token deepseek    # 这棵子树 → deepseek
+
+cd D:/work/client-a && cmt run                # 开一个标签页，接 corp
+cd D:/work/client-b && cmt run                # 再开一个，接 deepseek，并排
+```
+
+**它能做什么**
+
+| | |
+|---|---|
+| **按目录决定身份** | 四层合并：全局默认 → token → 路径绑定 → 项目内 `.cmt.json`，命令行参数最后生效。子目录继承父目录的绑定，前缀更长者胜。 |
+| **一个 token 一份 profile** | 每个 token 有自己的 `CLAUDE_CONFIG_DIR`（`profiles/<token>/`），N 个窗口互不共享会话历史、设置和额度。 |
+| **拒绝，而不是猜** | 四要素缺失、`${VAR}` 没展开、绑定写错：启动直接失败，并给出下一条该敲的命令。`cmt resolve` 打出四要素**以及每一项来自哪一层**。 |
+| **零依赖** | `dependencies: {}`，只用 Node ≥ 18 内置模块，无构建步骤，没有第三方代码要审计。 |
+| **三个前端** | 命令行；全屏 TUI 面板（`cmt ui`，方向键，SSH 可用）；本地网页控制台（裸敲 `cmt`），只绑 `127.0.0.1`，每次运行一个路径令牌。 |
+| **Token 池与花费** | 每个 key 一次最小真实请求探活，池子按策略挑号；调用数 / 输入 / 输出 / 花费从 Claude Code 已写下的本地记录里算。 |
+| **会话在场与消息信箱** | `cmt sessions` 把每个窗口标成 `live` / `ended` / `dead` 并带上未读数；`cmt resume` 用 `-c` 把关掉的窗口接回来；`cmt msg` 投一张便条，你说一声 agent 才会去读。 |
+
+**快速开始**——先确保 Claude Code 已安装（见[安装](#安装)）：
+
+```bash
+npm install -g .          # 在检出目录里装；这个包从未发布到 npm
+cmt token add corp --token '${CORP_API_KEY}' --base-url https://relay.example.com
+cmt bind D:/work/client-a --token corp
+cmt run
+```
+
+不想敲命令？裸敲 `cmt` 打开[网页控制台](#场景-9不想记命令)——选目录、选 token、选模型，一次写好两处配置。SSH 下用 `cmt ui`，面板只需要一个终端。
+
+---
+
+## 目录
+
+| 从这里开始 | 参考 | 背景 |
+|---|---|---|
+| [它解决什么问题](#它解决什么问题) | [命令一览](#命令一览) | [实战：五个窗口、五个独立任务](#实战五个窗口五个独立任务) |
+| [安装](#安装) | [配置文件](#配置文件) | [多窗口还是 subagent](#多窗口还是-subagent) |
+| [使用指南](#使用指南) | [模型故障转移](#模型故障转移为什么是人工的) | [设计文档](./docs/design.zh-CN.md) |
+| [参数的实际效果](#参数的实际效果) | [Token 池](#token-池) | [常见问题](#常见问题) |
+| [核心概念](#核心概念) | [会话在场与消息信箱](#会话在场与消息信箱) | [坑](#坑) |
+| | [安全模型](#安全模型) · [平台支持](#平台支持) | [cmt 明确不做](#cmt-明确不做) |
 
 ---
 
@@ -1479,7 +1526,7 @@ Windows 上的经典形态是 **8.3 短名**：
 
 ---
 
-## 安全须知
+## 安全模型
 
 **token 以明文存储**（`tokens/<name>.json`）。这是 v1 的刻意选择，不是疏漏——
 本项目不加密存储。介意的话用环境变量引用，让密钥留在环境里：
@@ -1665,6 +1712,72 @@ rm -rf ~/.claude-multi-token     # Windows: rmdir /s %USERPROFILE%\.claude-multi
 - **面板的 `e` 只改「当前生效那一层」**，不给你层级选择器。想精确指定用
   `cmt model set --global|--token|--path`。
 - **不改 `--pick` 的行为。** 新内核只服务面板；`cmt run --pick` 仍是原来那个极简行式选择器。
+
+---
+
+## 常见问题
+
+### 这是 Anthropic 官方工具吗？
+
+不是。`cmt` 只是一个独立的启动器，启动你机器上已有的 `claude`。它不改 Claude Code、不 hook
+它的内部实现、不写它的 `settings.json`——它只给子进程设环境变量，再用 `CLAUDE_CONFIG_DIR`
+把 Claude Code 指到某个 token 的 profile。
+
+### 这跟我自己 export 环境变量有什么区别？
+
+export 一台电脑只有一份身份，shell 一开就定死。`cmt` 在启动时**按目录**解析身份，所以几个
+不同 token 的会话可以同时开着，一个 `export` 都不用敲。它还多做几件事：一个 token 一份
+profile、按 token 或路径维护模型优先级、把所有密钥打码的试运行、以及四要素缺失时直接失败
+并给出命令。
+
+### 中转站模型名很怪，会坏吗？
+
+不会。环境变量对了，`cmt` 的事就完了。`unrecognized_model` 的警告是 Claude Code 发的，只
+影响显示；如果你的端点要 `X-Api-Key` 而不是 Bearer，把 `authMode` 设成 `"key"`
+（`cmt token edit <名> --auth-mode key`）。
+
+### 换 key 会丢会话历史吗？
+
+只要改的是**同一个 token** 的密钥就不会：`cmt token edit relay-a --token 'sk-new'`。历史在
+profile（`CLAUDE_CONFIG_DIR`）下，目录没变，`claude -c` 照样找得到。换成另一个 token 等于
+换了 profile，那本来就是另一段历史。
+
+### 密钥存在哪？项目配置能提交吗？
+
+密钥在 `~/.claude-multi-token/tokens/<名>.json`，明文或整串 `${ENV_VAR}` 引用。项目内的
+`.cmt.json` **不可能**放凭证——schema 直接拒绝 `authToken` / `baseUrl`——所以可以安全提交、
+团队共享；每个同事用自己的 key 跑一次 `cmt token add` 就行。
+
+### 两个窗口能共用一个 token 吗？
+
+能。它们共用 profile，也就共用历史目录，`cmt` 不给 profile 加锁。同一个身份、同一份额度
+开两个视图没问题。要真正隔离（历史、限流、key 各自独立）就每个窗口一个 token。
+
+### 没有浏览器 / SSH 下能用吗？
+
+能。`cmt ui` 是全屏终端面板，只要一个 TTY。网页控制台是可选的：`cmt ui --web --no-open`
+只打印 URL，`CMT_UI=plain` 完全不进备用屏。
+
+### 到底支持哪些平台？
+
+Windows 是主测平台（Windows Terminal 标签 / 窗口、`cmd.exe` 启动、非 ASCII 路径告警）。
+macOS / Linux 适配层存在，并通过注入平台对象做了单测，但**没有在真机上验证**——见
+[平台支持](#平台支持)。
+
+### 这个项目还在维护吗？
+
+2026 年 12 月从 [`agent-multi-token`](https://github.com/jimmy-Smile-ltl/agent-multi-token)
+拆分出来；旧仓库已归档，保留单仓历史与早先的设计笔记。欢迎 issue 和 PR，但不承诺发布
+时间表。
+
+---
+
+## 另见
+
+- **[codex-multi-token](https://github.com/jimmy-Smile-ltl/codex-multi-token)**——同一套设计
+  给 Codex CLI（`cxt`）。23 个内核文件逐字节一致，两个仓库都有测试守着。
+- **[agent-multi-token](https://github.com/jimmy-Smile-ltl/agent-multi-token)**——拆分前的
+  归档单仓版本。
 
 ---
 

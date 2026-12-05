@@ -1,32 +1,76 @@
-# claude-multi-token (`cmt`)
+<div align="center">
 
-**One session, one token.**
+# claude-multi-token
 
-[中文文档 →](./README.zh-CN.md)
+**One session, one token.** A different Claude Code identity in every directory.
 
-> **Status: archived (November 2026).** This project is no longer developed. It is published as-is,
-> under the MIT license, in case the design or the code is useful. There is no support, no roadmap,
-> and no guarantee that it still matches the current versions of Claude Code. Read it as a design
-> document with executable evidence.
+[![License: MIT](https://img.shields.io/badge/license-MIT-2f6f8f.svg)](LICENSE)
+[![Node.js ≥ 18](https://img.shields.io/badge/node-%E2%89%A5%2018-3c873a.svg)](package.json)
+[![Dependencies: 0](https://img.shields.io/badge/dependencies-0-3c873a.svg)](package.json)
+[![Platforms: Windows · macOS · Linux](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-555.svg)](#platform-support)
+[![GitHub stars](https://img.shields.io/github/stars/jimmy-Smile-ltl/claude-multi-token?color=555)](https://github.com/jimmy-Smile-ltl/claude-multi-token/stargazers)
 
-A launcher that turns *"one machine, one globally-unique set of environment variables"*
-into *"a config resolved by path"*: whichever directory you run `cmt run` in, that directory's
-token / API URL / model get applied to the Claude Code session it opens.
+English · [中文](./README.zh-CN.md) · [Design notes](./docs/design.md) · [CLI reference](#commands)
 
-Zero runtime dependencies. Node ≥ 18. Windows / macOS / Linux.
+<img src="./docs/assets/web-console.png" alt="The cmt web console: one row per directory, each already resolved to its own token, relay endpoint and model" width="100%">
+<sub>Bare <code>cmt</code> opens this console — one row per directory, each already resolved to a token, an endpoint and a model.</sub>
 
-> **Don't want to read docs?** Type bare `cmt` in a terminal — it opens a local **web console**:
-> a form of dropdowns and checkboxes. Pick a directory, type a token, fetch the model list, and it
-> **writes both config layers at once**; model priority is set by ticking boxes and nudging them
-> with ↑↓. The window is `cmt`'s own — bound to `127.0.0.1` only, unreachable from any other
-> machine.
-> Prefer the terminal? `cmt ui` opens the full-screen **panel** (arrow keys; that's the one that
-> works over SSH). On a non-TTY, bare `cmt` falls back to printing usage and **exits 0**, so
-> scripts are unaffected.
+</div>
+
+Claude Code reads one set of environment variables: `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
+`ANTHROPIC_MODEL` and friends. One account, one relay, one model — per machine.
+
+`cmt` makes that set **per-directory**. Run `cmt run` in `D:/work/client-a` and the session it
+opens is wired to client A's key; run it in `client-b` and that session gets client B's. Both at
+once, each with its own profile, its own session history and its own quota.
+
+```bash
+cmt bind D:/work/client-a --token corp        # this subtree → corp
+cmt bind D:/work/client-b --token deepseek    # this subtree → deepseek
+
+cd D:/work/client-a && cmt run                # opens a tab wired to corp
+cd D:/work/client-b && cmt run                # ...and one wired to deepseek, side by side
+```
+
+**What you get**
+
+| | |
+|---|---|
+| **Per-directory identity** | Four layers merge: global default → token → path binding → project `.cmt.json`, with CLI flags last. Subdirectories inherit their parent's binding; the longer prefix wins. |
+| **One token, one profile** | Every token gets its own `CLAUDE_CONFIG_DIR` (`profiles/<token>/`), so N windows never share session history, settings or quota. |
+| **It refuses rather than guesses** | A missing element, an unexpanded `${VAR}` or a stale binding stops the launch and names the fix. `cmt resolve` prints all four elements *and the layer each came from*. |
+| **Zero dependencies** | `dependencies: {}` — Node ≥ 18 built-ins only, no build step, nothing to audit. |
+| **Three front-ends** | CLI; a full-screen TUI panel (`cmt ui`, arrow keys, works over SSH); a local web console (bare `cmt`) bound to `127.0.0.1` with a per-run path token. |
+| **Token pool and cost** | Probe relay keys with one minimal request each, let the pool pick, and read calls / input / output / spend per model from the transcripts Claude Code already writes. |
+| **Session registry and mailbox** | `cmt sessions` shows every window as `live` / `ended` / `dead` with its unread count; `cmt resume` brings a closed one back with `-c`; `cmt msg` leaves a note the agent reads when you tell it to. |
+
+**Quick start** — Claude Code must already be installed (see [Install](#install)):
+
+```bash
+npm install -g .          # from a checkout; the package was never published to npm
+cmt token add corp --token '${CORP_API_KEY}' --base-url https://relay.example.com
+cmt bind D:/work/client-a --token corp
+cmt run
+```
+
+Prefer clicking to typing? Bare `cmt` opens the [web console](#scenario-9-dont-want-to-memorize-commands) — pick a directory, a token and a model, and it writes both config layers at once. Under SSH use `cmt ui` instead; the panel needs nothing but a terminal.
 
 ---
 
-## The problem
+## Contents
+
+| Start here | Reference | Background |
+|---|---|---|
+| [The problem](#the-problem-one-machine-one-claude-code-identity) | [Commands](#commands) | [In practice: five windows, five jobs](#in-practice-five-windows-five-jobs) |
+| [Install](#install) | [Configuration files](#configuration-files) | [Windows or subagents?](#windows-or-subagents) |
+| [Usage guide](#usage-guide) | [Model failover](#model-failover-why-its-manual) | [Design notes](./docs/design.md) |
+| [What the flags change](#what-the-flags-actually-change) | [The token pool](#the-token-pool) | [FAQ](#faq) |
+| [Concepts](#concepts) | [Sessions and mailbox](#the-session-registry-and-the-mailbox) | [Pitfalls](#pitfalls) |
+| | [Security model](#security-model) · [Platform support](#platform-support) | [What cmt doesn't do](#what-cmt-doesnt-do) |
+
+---
+
+## The problem: one machine, one Claude Code identity
 
 You want three Claude Code sessions running at once — one per relay station or account.
 But there is only one set of environment variables:
@@ -1625,7 +1669,7 @@ case-only difference simply matches.
 
 ---
 
-## Security notes
+## Security model
 
 **Tokens are stored in plaintext** (`tokens/<name>.json`). This is a deliberate v1 choice, not
 an oversight — there is no encryption. If that bothers you, use an environment reference so
@@ -1836,6 +1880,80 @@ Deleting `~/.claude-multi-token/` removes the tokens, bindings, and every profil
   `cmt model set --global|--token|--path`.
 - **`--pick` behaviour is unchanged.** The new kernel serves the panel only; `cmt run --pick` is
   still the minimal line-based picker it always was.
+
+---
+
+## FAQ
+
+### Is this an official Anthropic tool?
+
+No. `cmt` is an independent launcher that starts the `claude` binary already on your machine. It
+does not modify Claude Code, does not hook its internals, and does not write its `settings.json` —
+it only sets environment variables for the process it launches, plus `CLAUDE_CONFIG_DIR` to point
+Claude Code at a per-token profile.
+
+### How is this different from exporting `ANTHROPIC_*` variables myself?
+
+Exporting gives you **one** identity per machine, fixed when the shell starts. `cmt` resolves the
+identity **per directory** at launch time, so several sessions with different tokens run at once
+without a single `export`. It also adds what a shell function cannot: a per-token profile
+directory, a model priority list per token or path, a dry run that masks every secret, and a
+launch that fails loudly when one of the four elements is missing.
+
+### Will a relay with unusual model names break it?
+
+No. `cmt`'s job ends when the environment is right. An `unrecognized_model` warning comes from
+Claude Code and is cosmetic. If your endpoint needs `X-Api-Key` instead of a bearer token, set
+`authMode: "key"` (`cmt token edit <name> --auth-mode key`).
+
+### Does changing a key lose my session history?
+
+Not if you edit the key on the existing token — `cmt token edit relay-a --token 'sk-new'`. History
+lives under the profile (`CLAUDE_CONFIG_DIR`), which does not change, so `claude -c` still finds the
+conversation. Switching to a *different token* switches the profile too, and that is a different
+history by design.
+
+### Where are my keys stored? Is a project config safe to commit?
+
+Keys live in `~/.claude-multi-token/tokens/<name>.json`, either as plaintext or as a whole-string
+`${ENV_VAR}` reference. The project-local `.cmt.json` **cannot** hold a credential — the schema
+rejects `authToken` / `baseUrl` — so it is safe to commit and share: each teammate runs
+`cmt token add` once with their own key.
+
+### Can two windows share one token?
+
+Yes. They share the profile and therefore the history directory; `cmt` does not lock a profile.
+That is fine for two views of the same identity and the same quota. For real isolation — separate
+history, separate rate limit, separate key — give each window its own token.
+
+### Does it run without a browser, or over SSH?
+
+Yes. `cmt ui` is a full-screen terminal panel that needs nothing but a TTY. The web console is
+optional: `cmt ui --web --no-open` prints its URL without opening anything, and `CMT_UI=plain`
+drops the alternate screen entirely.
+
+### Which platforms are actually supported?
+
+Windows is the primary, tested platform (Windows Terminal tabs and windows, `cmd.exe` spawning,
+non-ASCII path warnings). macOS and Linux adapters exist and are unit-tested through injected
+platform objects, but they are **not verified on real hardware** — see
+[Platform support](#platform-support).
+
+### Is this project still maintained?
+
+It was split out of [`agent-multi-token`](https://github.com/jimmy-Smile-ltl/agent-multi-token) in
+December 2026; that repository is archived and keeps the original single-repo history and the
+earlier design notes. Issues and pull requests are welcome, but no release schedule is promised.
+
+---
+
+## See also
+
+- **[codex-multi-token](https://github.com/jimmy-Smile-ltl/codex-multi-token)** — the same design
+  for Codex CLI (`cxt`). 23 kernel files are byte-identical, and a test in both repositories checks
+  it.
+- **[agent-multi-token](https://github.com/jimmy-Smile-ltl/agent-multi-token)** — the archived
+  single-repo version this was split from.
 
 ---
 
