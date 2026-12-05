@@ -2069,7 +2069,7 @@ Claude Code 可能正在写同一个文件，拿旧快照覆盖会抹掉它刚�
 ```
 claude-multi-token/
 ├── CLAUDE.md                    # 本文件（架构契约）
-├── README.md / README.zh-CN.md  # 面向用户：英文为主 + 中文
+├── README.md / README.en.md     # 面向用户：中文为主 + 英文（README.md 是默认展示的那份）
 ├── package.json                 # bin: { cmt: "./bin/cmt.js" }, dependencies: {}
 ├── bin/cmt.js                   # 入口（shebang，只做转发）
 ├── src/

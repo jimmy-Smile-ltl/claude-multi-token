@@ -25,7 +25,7 @@ Two zero-dependency Node CLIs that turn an AI coding agent's **one global config
 | Isolation primitive | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` |
 | Runtime home | `~/.claude-multi-token/` | `~/.codex-multi-token/` |
 | Architecture contract | [`CLAUDE.md`](../CLAUDE.md) | `AGENTS.md` |
-| User guide | [EN](../README.md) · [中文](../README.zh-CN.md) | `README.md` / `README.zh-CN.md` |
+| User guide | [中文](../README.md) · [EN](../README.en.md) | `README.md` / `README.zh-CN.md` |
 
 中文版：[design.zh-CN.md](design.zh-CN.md)
 
@@ -34,7 +34,8 @@ logic system, and the reasons behind them. Usage, flags, and troubleshooting liv
 own README; the binding rules live in each project's contract. A reading order that works:
 
 1. this file — the shared design;
-2. the `README.md` of this repo and of the sibling repo — the command surface and pitfalls;
+2. the `README.md` of this repo (Chinese by default; `README.en.md` is the English edition) and of
+   the sibling repo — the command surface and pitfalls;
 3. `CLAUDE.md` / `AGENTS.md` — the authoritative specification, including things this file omits.
 
 ---
@@ -44,7 +45,7 @@ own README; the binding rules live in each project's contract. A reading order t
 **Prerequisite: the agent itself.** `cmt` / `cxt` are launchers, not installers — they do not
 install, update, or configure Claude Code / Codex. Install that first, open a **new** terminal,
 and confirm `claude --version` / `codex --version` works. Each project's README has the exact
-commands ([`README.md`](../README.md#step-0-install-claude-code-first) in this repo, and the
+commands ([`README.en.md`](../README.en.md#step-0-install-claude-code-first) in this repo, and the
 sibling `codex-multi-token` README for `cxt`).
 
 ```bash
@@ -288,7 +289,7 @@ claude-multi-token/  (cmt)                  codex-multi-token/  (cxt)
 ├── tests/                                  ├── tests/
 ├── scripts/                                ├── scripts/
 ├── CLAUDE.md                               ├── AGENTS.md
-└── README.md / README.zh-CN.md             └── README.md / README.zh-CN.md
+└── README.md / README.en.md               └── README.md / README.zh-CN.md
 ```
 
 Two conventions are load-bearing:
@@ -338,7 +339,7 @@ claude-multi-token/                 codex-multi-token/        ← sister checkou
 ├── tests/                          ├── tests/
 ├── scripts/                        ├── scripts/
 ├── CLAUDE.md                       ├── AGENTS.md
-├── README.md / README.zh-CN.md     ├── README.md / README.zh-CN.md
+├── README.md / README.en.md         ├── README.md / README.zh-CN.md
 ├── docs/design.md / design.zh-CN.md  ← this design document (cmt side only)
 ├── LICENSE · .gitattributes · .gitignore
 └── test_resource/                  └── test_resource/       ← same three tracked files
@@ -1022,4 +1023,4 @@ real-terminal verification is Windows-only so far; those branches are marked `//
 
 ## 12. License
 
-MIT — see [LICENSE](LICENSE). The two npm packages declare the same license.
+MIT — see [LICENSE](../LICENSE). The two npm packages declare the same license.

@@ -21,7 +21,7 @@
 | 隔离原语 | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` |
 | 运行时根目录 | `~/.claude-multi-token/` | `~/.codex-multi-token/` |
 | 架构契约 | [`CLAUDE.md`](../CLAUDE.md) | `AGENTS.md` |
-| 使用手册 | [EN](../README.md) · [中文](../README.zh-CN.md) | `README.md` / `README.zh-CN.md` |
+| 使用手册 | [中文](../README.md) · [EN](../README.en.md) | `README.md` / `README.zh-CN.md` |
 
 English: [design.md](design.md)
 
@@ -29,7 +29,7 @@ English: [design.md](design.md)
 具体用法、旗标、排错在各项目自己的 README；不可违背的规则在各项目的契约里。建议阅读顺序：
 
 1. 本文件 —— 共享设计；
-2. 本仓库与兄弟仓库的 `README.md` —— 命令面与坑；
+2. 本仓库（`.md` 即中文版，`README.en.md` 是英文版）与兄弟仓库的 `README.md` —— 命令面与坑；
 3. `CLAUDE.md` / `AGENTS.md` —— 权威规格，包括本文省略的部分。
 
 ---
@@ -38,7 +38,7 @@ English: [design.md](design.md)
 
 **前提：先有 agent 本体。** `cmt` / `cxt` 是**启动器**不是安装器——不装、不更新、也不配置
 Claude Code / Codex。先把它装上，**开一个新终端**，确认 `claude --version` / `codex --version`
-能跑。确切命令在各项目 README（[cmt 第 0 步](../README.zh-CN.md#第-0-步先装-claude-code)；
+能跑。确切命令在各项目 README（[cmt 第 0 步](../README.md#第-0-步先装-claude-code)；
 cxt 第 0 步在兄弟仓库 `codex-multi-token` 的 README 里）。
 
 ```bash
@@ -271,7 +271,7 @@ claude-multi-token/  (cmt)                  codex-multi-token/  (cxt)
 ├── tests/                                  ├── tests/
 ├── scripts/                                ├── scripts/
 ├── CLAUDE.md                               ├── AGENTS.md
-└── README.md / README.zh-CN.md             └── README.md / README.zh-CN.md
+└── README.md / README.en.md               └── README.md / README.zh-CN.md
 ```
 
 两条承重的约定：
@@ -314,7 +314,7 @@ claude-multi-token/                 codex-multi-token/        ← 兄弟仓库
 ├── tests/                          ├── tests/
 ├── scripts/                        ├── scripts/
 ├── CLAUDE.md                       ├── AGENTS.md
-├── README.md / README.zh-CN.md     ├── README.md / README.zh-CN.md
+├── README.md / README.en.md         ├── README.md / README.zh-CN.md
 ├── docs/design.md / design.zh-CN.md  ← 本设计文档（只在 cmt 这一侧）
 ├── LICENSE · .gitattributes · .gitignore
 └── test_resource/                  └── test_resource/       ← 同样三个进仓库的文件
@@ -928,4 +928,4 @@ macOS 与 Linux 适配器存在，并用注入的平台规则做了单测，但�
 
 ## 12. 许可证
 
-MIT —— 见 [LICENSE](LICENSE)。两个 npm 包声明同一协议。
+MIT —— 见 [LICENSE](../LICENSE)。两个 npm 包声明同一协议。
