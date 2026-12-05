@@ -27,15 +27,21 @@ Claude Code 只认一套环境变量：`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_
 `cmt` 把这套变量变成 **按目录解析**。在 `D:/work/client-a` 里跑 `cmt run`，开出来的会话接
 A 的 key；在 `client-b` 里跑，接 B 的。两个可以同时开着，各有各的 profile、会话历史和额度。
 
-配置只要一条 `token add` 加一条 `bind`；之后换项目、加窗口，都不再碰任何全局文件。
+`corp`、`deepseek` 是**示例 token 名**——没有任何内置账号，这两个名字得先用 `token add` 建出来
+（密钥可以写成 `${VAR}` 引用，cmt 只存引用，不存明文）。建好一次，再按目录 `bind`：
 
 ```bash
+cmt token add corp     --token '${CORP_KEY}'     --base-url https://relay.example.com
+cmt token add deepseek --token '${DEEPSEEK_KEY}' --base-url https://api.deepseek.com/anthropic
+
 cmt bind D:/work/client-a --token corp        # 这棵子树 → corp
 cmt bind D:/work/client-b --token deepseek    # 这棵子树 → deepseek
 
 cd D:/work/client-a && cmt run                # 开一个标签页，接 corp
 cd D:/work/client-b && cmt run                # 再开一个，接 deepseek，并排
 ```
+
+之后换项目、加窗口，都不再碰任何全局文件。
 
 **它能做什么**
 

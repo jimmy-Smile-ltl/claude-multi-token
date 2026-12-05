@@ -29,16 +29,22 @@ Claude Code reads one set of environment variables: `ANTHROPIC_AUTH_TOKEN`, `ANT
 opens is wired to client A's key; run it in `client-b` and that session gets client B's. Both at
 once, each with its own profile, its own session history and its own quota.
 
-Configuration costs one `token add` and one `bind`; after that, new projects and new windows never
-touch a global file again.
+`corp` and `deepseek` are **example token names** — nothing is built in, so `token add` has to
+create them first (the key can be a `${VAR}` reference; cmt stores the reference, not the secret).
+Create them once, then bind directories to them:
 
 ```bash
+cmt token add corp     --token '${CORP_KEY}'     --base-url https://relay.example.com
+cmt token add deepseek --token '${DEEPSEEK_KEY}' --base-url https://api.deepseek.com/anthropic
+
 cmt bind D:/work/client-a --token corp        # this subtree → corp
 cmt bind D:/work/client-b --token deepseek    # this subtree → deepseek
 
 cd D:/work/client-a && cmt run                # opens a tab wired to corp
 cd D:/work/client-b && cmt run                # ...and one wired to deepseek, side by side
 ```
+
+After that, new projects and new windows never touch a global file again.
 
 **What you get**
 
