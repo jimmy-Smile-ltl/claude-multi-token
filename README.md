@@ -227,7 +227,30 @@ cmt bind D:/work/client-a --token relay-a
 | `--label <昵称>` | 展示用昵称（中文、空格都行），**不参与身份** |
 | `--auth-mode token\|key` | `token`（默认）→ `Authorization: Bearer`；`key` → `x-api-key` |
 | `--cwd <路径>` | 这个 token 的默认目录 |
+| `--no-probe` | 建完不问端点要模型清单（离线、端点还没起来时用） |
 | `${VAR}` | `--token` 与 `--base-url` 都接受整串环境变量引用——密钥和端点都能不落盘 |
+
+建完会**顺手自检**：向端点要一次模型清单，把结果和下一步一起打出来：
+
+```text
+✓ 已建 token "relay-a"
+  文件     /home/me/.claude-multi-token/tokens/relay-a.json
+  密钥     sk-****abcd
+  端点     https://relay.example.com
+  认证     token → ANTHROPIC_AUTH_TOKEN（Authorization: Bearer）
+  profile  /home/me/.claude-multi-token/profiles/relay-a
+
+  模型清单  ✓ 12 个 · https://relay.example.com/v1/models
+            claude-sonnet-5 · claude-opus-5 · deepseek-chat  … 另有 9 个
+
+  下一步
+    cmt bind <目录> --token relay-a     把这个目录交给它；之后在目录里直接 `cmt run`
+    cmt run relay-a                     立刻用它开一个窗口
+    cmt model set <id> --token relay-a  固定模型（不设就由 Claude Code 自己谈）
+```
+
+清单最多列前几个，其余收成「… 另有 N 个」。**拉不到不影响建 token**：那一行会显示 `✗` 加原因
+（端点没实现 `/models`、内网连不上、官方 API 要 `x-api-key`），退出码仍然是 0——token 已经落盘了。
 
 密钥以**明文**存在 `tokens/<名字>.json` 里；介意就用 `${VAR}` 引用，让值留在环境变量里
 （见[场景 1](#场景-1第一次用先跑通一个-token)）。地址不必一次填全：之后可以用
@@ -236,14 +259,23 @@ cmt bind D:/work/client-a --token relay-a
 
 ### 模型清单：直接问端点
 
-能，就是一次 `GET`。控制台/面板的模型步骤、资源板块的「拉取」、启动前校验，发的是同一个请求：
+能，就是一次 `GET`。控制台/面板的模型步骤、资源板块的「拉取」、启动前校验、`cmt token add` 的自检，
+发的是同一个请求：
 
 | 项 | 值 |
 |---|---|
-| URL | `{baseUrl}/models`——尾斜杠去掉后原样拼，**不额外加 `/v1`** |
+| URL | 先 `{baseUrl}/v1/models`，**不认再退到** `{baseUrl}/models`；`baseUrl` 已经以 `/v1` 结尾就只试前者 |
 | 请求头 | `Authorization: Bearer <密钥>`、`Accept: application/json` |
-| 超时 | 控制台 / 面板 10 秒；启动前校验 2 秒 |
+| 超时 | 控制台 / 面板 10 秒；`cmt token add` 自检 5 秒；启动前校验 2 秒 |
 | 缓存 | 没有，每次现拉 |
+
+**为什么先 `/v1`**：说 Anthropic Messages 的端点都活在 `/v1` 下（`POST {baseUrl}/v1/messages`），
+按同一套规范清单就在 `/v1/models`——官方 API、DeepSeek 的 `/anthropic`、多数 one-api / new-api
+中转都是这样。少数简化过的中转只认裸 `/models`，所以留作回退。**只在"拿到响应"之后才回退**：
+404、401、200 错误体都算；连不上 / 超时**不换地址再试一遍**——换路径一样连不上，只多等一次。
+
+`token add` 自检打出来的那个 URL 就是**真正回话**的那个：写的是 `/v1/models` 还是裸 `/models`，
+一眼就知道你的端点属于哪一类。
 
 **跨平台没有统一规范**，但常见的三种写法都认：
 
@@ -264,6 +296,8 @@ HTTP 200 也可能是错误体（`{"error": …}`）——那会把原文里那�
 想自己验证，不用进 `cmt`：
 
 ```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/models" | head -c 400
+# 不行就去掉 /v1 再试一次
 curl -s -H "Authorization: Bearer $KEY" "$BASE/models" | head -c 400
 ```
 
@@ -295,8 +329,8 @@ curl -s -H "Authorization: Bearer $KEY" "$BASE/models" | head -c 400
 文档为准。`env` 里的键值按原样注入；值写 `""` 表示删掉继承来的同名变量。
 
 **模型名由端点决定**，不是 `cmt` 定的：`cmt model set --token relay-a 'deepseek-flash[1m]'`。
-控制台与面板的模型下拉会尝试 `GET {baseUrl}/models`（细节见[模型清单：直接问端点](#模型清单直接问端点)）；
-内网、或者端点没实现这一条，就手敲 id。
+控制台与面板的模型下拉会先问 `GET {baseUrl}/v1/models`，不成就退到 `GET {baseUrl}/models`
+（细节见[模型清单：直接问端点](#模型清单直接问端点)）；内网、或者端点两条都没实现，就手敲 id。
 
 **验证三步**：
 
@@ -644,7 +678,8 @@ cmt          # 在终端里裸敲——就是网页控制台
     非字符串值都会被点名拒绝，**文件一个字节不动**。值 `""` 是有意义的——注入时**删掉继承来的
     那个变量**；存 `{}` = **删掉这个键**回到继承。成功的判据是**回执里的 `env` 与草稿一致**，
     不靠提示语。
-  - 没拉过的行写「未拉取」，点「拉取」现问一次 `GET {baseUrl}/models`；页头的「全部拉取」
+  - 没拉过的行写「未拉取」，点「拉取」现问一次模型清单（先 `/v1/models`、不认再退到 `/models`）；
+    页头的「全部拉取」
     并发问全部，回一句「拉取完成：N 成功 · M 失败」。拉到的清单登记在
     `~/.claude-multi-token/resources.json`（每条带 `url` 与 `fetchedAt`），于是模型下拉里除了
     你声明过的，还能看到服务端真有的那些。**改了某个 token 的服务端地址**，那一行会标
@@ -707,8 +742,9 @@ cmt ui --web --no-open   # 只打印 URL，不开任何窗口
 **左栏是「可启动项」，不是 token 列表**：当前目录、每条绑定、没被任何绑定引用的 token、
 `+ 新建…`。面板要回答的问题是「**我要在哪开**」，token 只是答案的一部分。
 
-**向导第 3 步会去拉 `GET {baseUrl}/models`。** 中转站常在内网、或者根本没实现这个端点，
-所以拉不到时给三条出路：`[r]` 重试 · `[m]` 手敲 id · `[s]` 跳过。**拉不到不会卡死在这儿。**
+**向导第 3 步会去拉模型清单**（先 `/v1/models`，不认再退到 `/models`）。中转站常在内网、
+或者两条都没实现，所以拉不到时给三条出路：`[r]` 重试 · `[m]` 手敲 id · `[s]` 跳过。
+**拉不到不会卡死在这儿。**
 
 **向导第 4 步一次写两处**：全局 `config.json` 加一条绑定，**并且**在那个目录里写一份
 `.cmt.json`（见下）。于是那个目录从此"自带身份"——即使配置被拷到别的机器上。
@@ -1507,7 +1543,7 @@ Redis 的机器根本感知不到这个功能的存在。
   cmt bind <路径> [--token <t>] [--url <u>] [--model <id>]
   cmt bind ls [--json]
   cmt bind rm <路径>
-  cmt token add <name> --token <t> [--base-url <u>] [--cwd <p>] [--auth-mode token|key]
+  cmt token add <name> --token <t> [--base-url <u>] [--cwd <p>] [--auth-mode token|key] [--no-probe]
   cmt token rm <name> [--purge] [--yes]
   cmt token show <name>
   cmt token edit <name> [--token <v>] [--base-url <u>] [--cwd <p>] [--auth-mode token|key]

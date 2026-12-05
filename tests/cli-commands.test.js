@@ -11,13 +11,18 @@
  */
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 const BIN = fileURLToPath(new URL('../bin/cmt.js', import.meta.url));
+
+/** 异步版：自检要等 HTTP 回话，同步跑会把本进程的事件循环堵死（假端点就接不到请求了） */
+const execFileAsync = promisify(execFile);
 
 /** 全部临时夹具，after 里统一清掉 */
 const ROOTS = /** @type {string[]} */ ([]);
@@ -79,6 +84,26 @@ function makeHome(seed = {}) {
       assert.equal(r.code, 0, `期望退出码 0，实际 ${r.code}\n${r.stderr}`);
       return JSON.parse(r.stdout);
     },
+    /**
+     * 异步跑一次。**自检要打真 HTTP** 时只能用它：`execFileSync` 会把事件循环
+     * 堵住，同一个进程里的假端点就永远接不到那个请求（测试会挂到超时）。
+     *
+     * @param {string[]} argv
+     * @param {{ cwd?: string, env?: Record<string, string> }} [opts]
+     */
+    async runAsync(argv, opts = {}) {
+      try {
+        const { stdout, stderr } = await execFileAsync(process.execPath, [BIN, ...argv], {
+          encoding: 'utf8',
+          cwd: opts.cwd ?? root,
+          env: { ...process.env, HOME: home, USERPROFILE: home, ...opts.env },
+        });
+        return { code: 0, stdout, stderr };
+      } catch (err) {
+        const e = /** @type {any} */ (err);
+        return { code: typeof e.code === 'number' ? e.code : -1, stdout: e.stdout ?? '', stderr: e.stderr ?? '' };
+      }
+    },
     /** 读回配置 */
     config() {
       return JSON.parse(readFileSync(join(app, 'config.json'), 'utf8'));
@@ -97,7 +122,8 @@ function makeHome(seed = {}) {
 describe('cmt token —— 增删改查', () => {
   test('add 落盘到 tokens/<name>.json，且只落这一处', () => {
     const h = makeHome();
-    const r = h.run(['token', 'add', 'relay-a', '--token', 'sk-aaaa11112222', '--base-url', 'https://x.example.com']);
+    // `--no-probe`：这条只验落盘，不该为了它去联网（自检另有专门的用例）
+    const r = h.run(['token', 'add', 'relay-a', '--token', 'sk-aaaa11112222', '--base-url', 'https://x.example.com', '--no-probe']);
     assert.equal(r.code, 0, r.stderr);
 
     assert.equal(h.token('relay-a').authToken, 'sk-aaaa11112222');
@@ -1046,5 +1072,148 @@ describe('cmt token 的 --label', () => {
     assert.equal(r.code, 1);
     assert.match(r.stderr, /32 个字符/);
     assert.equal(existsSync(join(h.app, 'tokens', 'relay-a.json')), false);
+  });
+});
+
+// ───────────────────────── token add 的自检输出（§2.12 六）─────────────────────────
+
+/**
+ * 起一个只监听 127.0.0.1 的假端点：按路径表回响应，并**按顺序记下被请求的路径**——
+ * "先打了 `/v1/models` 还是先打 `/models`"只能从这份记录里看出来。
+ *
+ * @param {Record<string, [number, string]>} routes
+ * @returns {Promise<{ port: number, paths: string[], auths: string[], close: () => Promise<void> }>}
+ */
+function startModelsServer(routes) {
+  /** @type {string[]} */
+  const paths = [];
+  /** @type {string[]} */
+  const auths = [];
+  const srv = createServer((req, res) => {
+    const p = String(req.url ?? '');
+    paths.push(p);
+    auths.push(String(req.headers.authorization ?? ''));
+    const [status, body] = routes[p] ?? [404, 'not found'];
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(body);
+  });
+  return new Promise((resolve) => {
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = /** @type {import('node:net').AddressInfo} */ (srv.address());
+      resolve({
+        port: addr.port,
+        paths,
+        auths,
+        close: () => new Promise((done) => srv.close(() => done())),
+      });
+    });
+  });
+}
+
+describe('cmt token add —— 建完的自检', () => {
+  test('★★ 默认就问端点：/v1/models 404 → 退到 /models，打印清单并给下一步用法', async () => {
+    const srv = await startModelsServer({
+      '/v1/models': [404, 'not found'],
+      '/models': [200, JSON.stringify({ data: [{ id: 'claude-sonnet-5' }, { id: 'deepseek-flash' }] })],
+    });
+    try {
+      const h = makeHome();
+      const r = await h.runAsync([
+        'token', 'add', 'relay-a', '--token', 'sk-aaaa11112222', '--base-url', `http://127.0.0.1:${srv.port}`,
+      ]);
+
+      assert.equal(r.code, 0, r.stderr);
+      // ① 建好了，且摘要打出来了
+      assert.match(r.stdout, /✓ 已建 token "relay-a"/);
+      assert.match(r.stdout, /tokens[\\/]relay-a\.json/);
+      assert.match(r.stdout, /sk-\*\*\*\*2222/, '★ 摘要里的密钥必须打码');
+      assert.doesNotMatch(r.stdout, /sk-aaaa11112222/, '★ 明文密钥不该出现在输出里');
+
+      // ② 自检结果：个数 + **真正回话的 URL**
+      assert.match(r.stdout, /模型清单 {2}✓ 2 个 · http:\/\/127\.0\.0\.1:\d+\/models/);
+      assert.match(r.stdout, /claude-sonnet-5 · deepseek-flash/);
+
+      // ③ 下一步
+      assert.match(r.stdout, /cmt bind <目录> --token relay-a/);
+      assert.match(r.stdout, /cmt run relay-a/);
+      assert.match(r.stdout, /cmt model set <id> --token relay-a/);
+
+      // ④ 顺序与凭证：先 /v1/models 再 /models，两次都带 Bearer
+      assert.deepEqual(srv.paths, ['/v1/models', '/models']);
+      assert.deepEqual(srv.auths, ['Bearer sk-aaaa11112222', 'Bearer sk-aaaa11112222']);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test('★ 清单很长 → 只列前几个，剩下的收进「… 另有 N 个」', async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `m${i + 1}`);
+    const srv = await startModelsServer({
+      '/v1/models': [200, JSON.stringify({ data: ids.map((id) => ({ id })) })],
+    });
+    try {
+      const h = makeHome();
+      const r = await h.runAsync([
+        'token', 'add', 'relay-a', '--token', 'sk-aaaa11112222', '--base-url', `http://127.0.0.1:${srv.port}`,
+      ]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /✓ 10 个/);
+      assert.match(r.stdout, /… 另有 \d+ 个/);
+      // 10 个全列出来会把输出淹掉——清单行不许出现最后一个
+      assert.doesNotMatch(r.stdout, /m10(?!\d)/);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test('★★ 端点连不上 → 退出码仍然 0（token 已经建好了），只报清单失败', async () => {
+    const h = makeHome();
+    // 端口 1：几乎不可能有服务在听，连接会被立刻拒绝（不花时间、不联网）
+    const r = await h.runAsync([
+      'token', 'add', 'relay-a', '--token', 'sk-aaaa11112222', '--base-url', 'http://127.0.0.1:1',
+    ]);
+    assert.equal(r.code, 0, `★ 清单拉不到不等于建 token 失败\n${r.stderr}`);
+    assert.match(r.stdout, /模型清单 {2}✗/);
+    assert.match(r.stdout, /下一步/, '★ 失败也要告诉人接下来怎么用');
+    assert.equal(h.token('relay-a').authToken, 'sk-aaaa11112222', 'token 照样得落盘');
+  });
+
+  test('★ `--no-probe` → 一个请求都不发', async () => {
+    const srv = await startModelsServer({ '/v1/models': [200, '{"data":[]}'] });
+    try {
+      const h = makeHome();
+      const r = await h.runAsync([
+        'token', 'add', 'relay-a', '--token', 'sk-aaaa11112222',
+        '--base-url', `http://127.0.0.1:${srv.port}`, '--no-probe',
+      ]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /模型清单 {2}— 跳过（--no-probe）/);
+      assert.deepEqual(srv.paths, []);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test('★ `${VAR}` 引用而变量没设置 → 跳过自检，不拿那六个字符去当密钥试', async () => {
+    const srv = await startModelsServer({});
+    try {
+      const h = makeHome();
+      const r = await h.runAsync([
+        'token', 'add', 'relay-a', '--token', '${NOPE_KEY_XYZ}',
+        '--base-url', `http://127.0.0.1:${srv.port}`,
+      ]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /环境变量 NOPE_KEY_XYZ 没设置/);
+      assert.deepEqual(srv.paths, [], '★ 拿 ${...} 当密钥发出去只会换回一个 401，把人引向错误方向');
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test('★ 没有端点 → 跳过自检（端点可以之后再补）', () => {
+    const h = makeHome();
+    const r = h.run(['token', 'add', 'relay-a', '--token', 'sk-aaaa11112222']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /模型清单 {2}— 没有端点/);
   });
 });

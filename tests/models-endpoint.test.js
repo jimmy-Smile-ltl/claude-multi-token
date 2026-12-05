@@ -2,7 +2,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { modelsUrl, parseModelsResponse } from '../src/core/models-endpoint.js';
+import { modelsUrl, modelsUrls, parseModelsResponse } from '../src/core/models-endpoint.js';
 
 // ───────────────────────────── 夹具 ─────────────────────────────
 
@@ -75,6 +75,44 @@ describe('modelsUrl —— 拼 <baseUrl>/models', () => {
     assert.throws(() => modelsUrl('   '), /baseUrl/);
     // @ts-expect-error 故意传错类型：纯函数对非字符串也要稳
     assert.throws(() => modelsUrl(undefined), /baseUrl/);
+  });
+});
+
+// ═══════════════ modelsUrls —— /v1 优先，裸 /models 回退 ═══════════════
+
+describe('modelsUrls —— 候选顺序', () => {
+  test('★★ 一般端点：先 /v1/models，再裸 /models', () => {
+    // Messages 活在 /v1 下，清单按同一套规范也在 /v1；少数简化中转只认裸 /models。
+    assert.deepEqual(modelsUrls('https://relay.example.com'), [
+      'https://relay.example.com/v1/models',
+      'https://relay.example.com/models',
+    ]);
+  });
+
+  test('★★ baseUrl 已经以 /v1 结尾 → 只有一个候选，绝不拼出 /v1/v1/models', () => {
+    for (const b of ['https://x.com/v1', 'https://x.com/v1/', 'https://x.com/v1///']) {
+      assert.deepEqual(modelsUrls(b), ['https://x.com/v1/models'], b);
+    }
+  });
+
+  test('★ /V1（大小写不统一）也按 /v1 认', () => {
+    assert.deepEqual(modelsUrls('https://x.com/V1'), ['https://x.com/V1/models']);
+  });
+
+  test('★ 尾斜杠与空白与 modelsUrl 同一套规则', () => {
+    assert.deepEqual(modelsUrls('  https://x.com///  '), ['https://x.com/v1/models', 'https://x.com/models']);
+  });
+
+  test('★ 路径中间带 /v1 的网关：/v1 不在末尾 → 两个候选都试', () => {
+    assert.deepEqual(modelsUrls('https://gw.example.com/openai'), [
+      'https://gw.example.com/openai/v1/models',
+      'https://gw.example.com/openai/models',
+    ]);
+  });
+
+  test('★ baseUrl 为空 → 抛（与 modelsUrl 同一条错，不是两处真相）', () => {
+    assert.throws(() => modelsUrls(''), /baseUrl/);
+    assert.throws(() => modelsUrls('   '), /baseUrl/);
   });
 });
 

@@ -1266,10 +1266,10 @@ describe('★★ 资源表：`refresh-models` / `refresh-all-models`（现拉 + 
       url: stub.baseUrl, models: ['m1', 'm2'], fetchedAt: row.fetchedAt,
     });
     assert.equal(disk.version, 1);
-    // ★ 请求真的带上了那个身份（不是空 Bearer）
-    assert.equal(stub.hits.length, 1);
-    assert.equal(stub.hits[0].auth, `Bearer ${FAKE_KEY}`);
-    assert.equal(stub.hits[0].url, '/models');
+    // ★ 请求真的带上了那个身份（不是空 Bearer）。
+    //   顺序也一起断言：先 `/v1/models`（这个桩不认，404）→ 回退到 `/models`。
+    assert.deepEqual(stub.hits.map((/** @type {any} */ h) => h.url), ['/v1/models', '/models']);
+    assert.equal(stub.hits[1].auth, `Bearer ${FAKE_KEY}`);
   });
 
   test('★★ 端点顺路报了价 → 存进 `resources.json`，**但不进视图模型**', async (t) => {

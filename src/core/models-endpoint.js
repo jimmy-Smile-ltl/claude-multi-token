@@ -53,6 +53,40 @@ import { priceFromEndpoint } from './prices.js';
  * @returns {string}
  */
 export function modelsUrl(baseUrl) {
+  return `${bareBase(baseUrl)}/models`;
+}
+
+/**
+ * ★ 模型清单的**候选 URL**：先 `<baseUrl>/v1/models`，再 `<baseUrl>/models`。
+ *
+ * 为什么要两个：说 Anthropic Messages 的端点本来就活在 `/v1` 下
+ * （`POST {baseUrl}/v1/messages`），按同一套规范它的清单在 `/v1/models`
+ * ——官方 API、DeepSeek 的 `/anthropic`、绝大多数 one-api / new-api 中转都是这样。
+ * 而裸 `/models` 只有少数简化过的中转在对齐，**留作回退**。
+ *
+ * 为什么不在 `modelsUrl` 里直接改：那个函数的语义是"裸拼"，单测与
+ * `resources` 的登记都不该被这次回退逻辑带着摇摆。
+ *
+ * baseUrl 已经以 `/v1` 结尾 → 只有一个候选（拼出来就是 `/v1/models`），
+ * **绝不再拼出 `/v1/v1/models`**。大小写不敏感（URL 的 host 部分不区分，
+ * 路径部分各家写法也不统一，`/V1` 按 `/v1` 认）。
+ *
+ * @param {string} baseUrl
+ * @returns {string[]} 至少一项；按尝试顺序
+ */
+export function modelsUrls(baseUrl) {
+  const b = bareBase(baseUrl);
+  if (/\/v1$/i.test(b)) return [`${b}/models`];
+  return [`${b}/v1/models`, `${b}/models`];
+}
+
+/**
+ * baseUrl → 去掉首尾空白与**所有**尾斜杠的基址。空地址在这里就报错。
+ *
+ * @param {string} baseUrl
+ * @returns {string}
+ */
+function bareBase(baseUrl) {
   const s = typeof baseUrl === 'string' ? baseUrl.trim() : '';
   if (s === '') {
     throw new CmtError('baseUrl 是空的，拼不出 /models 的地址', {
@@ -60,7 +94,7 @@ export function modelsUrl(baseUrl) {
         + '或者在面板第 3 步按 [m] 手动输入模型 id（不联网也能往下走）',
     });
   }
-  return `${s.replace(/\/+$/, '')}/models`;
+  return s.replace(/\/+$/, '');
 }
 
 /**

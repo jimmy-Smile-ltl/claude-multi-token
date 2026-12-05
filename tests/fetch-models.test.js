@@ -60,6 +60,7 @@ describe('fetchModels —— 成功路径', () => {
     assert.equal(r.status, 200);
     assert.equal(r.error, null);
     assert.equal(r.url, 'https://x.example.com/v1/models');
+    assert.deepEqual(r.tried, ['https://x.example.com/v1/models']);
 
     assert.equal(f.calls.length, 1);
     assert.equal(f.calls[0].url, 'https://x.example.com/v1/models');
@@ -160,7 +161,111 @@ describe('fetchModels —— 失败要说清是哪一种', () => {
     assert.equal(r.status, null);
     assert.equal(r.url, null);
     assert.match(/** @type {string} */ (r.error), /baseUrl/);
+    assert.deepEqual(r.tried, [], '★ 一个请求都没发，tried 就是空的');
     assert.equal(f.calls.length, 0, '★ 地址都拼不出来就不该发请求');
+  });
+});
+
+// ═══════════════ ★★ /v1 优先、裸 /models 回退 ═══════════════
+
+/**
+ * 按 URL 写脚本的假 `fetch`——回退逻辑必须能"第一个失败、第二个成功"。
+ *
+ * @param {Record<string, { status?: number, body?: string, throws?: Error }>} script
+ */
+function scriptedFetch(script) {
+  /** @type {{ url: string, init: any }[]} */
+  const calls = [];
+  const impl = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    calls.push({ url, init });
+    const step = script[url];
+    if (step === undefined) throw new Error(`没有为 ${url} 写脚本——回退打到意料之外的地址了`);
+    if (step.throws) throw step.throws;
+    const status = step.status ?? 200;
+    return { ok: status >= 200 && status < 300, status, text: async () => step.body ?? '' };
+  };
+  return { calls, impl: /** @type {any} */ (impl) };
+}
+
+describe('fetchModels —— /v1/models 先试，裸 /models 兜底', () => {
+  const BASE = 'https://relay.example.com';
+
+  test('★★ 第一个 404 → 自动退到裸 /models，成功时 url 指向真正生效的那个', async () => {
+    const f = scriptedFetch({
+      [`${BASE}/v1/models`]: { status: 404, body: 'not found' },
+      [`${BASE}/models`]: { body: JSON.stringify({ data: [{ id: 'a' }] }) },
+    });
+    const r = await fetchModels({ baseUrl: BASE, authToken: TOKEN, fetchImpl: f.impl });
+
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.ids, ['a']);
+    assert.equal(r.url, `${BASE}/models`, '★ url 必须是**真的回话**的那个');
+    assert.deepEqual(r.tried, [`${BASE}/v1/models`, `${BASE}/models`]);
+    assert.equal(f.calls.length, 2);
+    // 两次请求都带着同一套头——回退不该把凭证弄丢
+    assert.equal(f.calls[1].init.headers.Authorization, `Bearer ${TOKEN}`);
+  });
+
+  test('★ 第一个就成功 → 只发一次，tried 只有一项（不多打一枪）', async () => {
+    const f = scriptedFetch({
+      [`${BASE}/v1/models`]: { body: JSON.stringify({ data: [{ id: 'a' }] }) },
+    });
+    const r = await fetchModels({ baseUrl: BASE, authToken: TOKEN, fetchImpl: f.impl });
+
+    assert.equal(r.ok, true);
+    assert.equal(f.calls.length, 1);
+    assert.deepEqual(r.tried, [`${BASE}/v1/models`]);
+  });
+
+  test('★★ 网络层失败（连不上 / 超时）→ 不回退：换路径一样连不上，只会多等一遍', async () => {
+    const f = scriptedFetch({
+      [`${BASE}/v1/models`]: { throws: new TypeError('fetch failed') },
+    });
+    const r = await fetchModels({ baseUrl: BASE, authToken: TOKEN, timeoutMs: 10, fetchImpl: f.impl });
+
+    assert.equal(r.ok, false);
+    assert.equal(r.status, null);
+    assert.equal(f.calls.length, 1, '★ 连不上就别再试第二个地址');
+    assert.deepEqual(r.tried, [`${BASE}/v1/models`]);
+  });
+
+  test('★★ 两个都失败 → 错误里带上**两个**地址，否则用户只会去查最后那个', async () => {
+    const f = scriptedFetch({
+      [`${BASE}/v1/models`]: { status: 404, body: 'not found' },
+      [`${BASE}/models`]: { status: 401, body: JSON.stringify({ error: { message: 'invalid key' } }) },
+    });
+    const r = await fetchModels({ baseUrl: BASE, authToken: TOKEN, fetchImpl: f.impl });
+
+    assert.equal(r.ok, false);
+    assert.equal(r.status, 401);
+    assert.match(/** @type {string} */ (r.error), /invalid key/);
+    assert.match(/** @type {string} */ (r.error), /两个地址都试过/);
+    assert.ok(String(r.error).includes(`${BASE}/v1/models`));
+    assert.ok(String(r.error).includes(`${BASE}/models`));
+  });
+
+  test('★ 第一个 200 但是错误体 → 也回退（"200 错误体"和 404 一样是"这条路走不通"）', async () => {
+    const f = scriptedFetch({
+      [`${BASE}/v1/models`]: { body: JSON.stringify({ error: { message: 'no such route' } }) },
+      [`${BASE}/models`]: { body: JSON.stringify(['x', 'y']) },
+    });
+    const r = await fetchModels({ baseUrl: BASE, authToken: TOKEN, fetchImpl: f.impl });
+
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.ids, ['x', 'y']);
+  });
+
+  test('★ baseUrl 以 /v1 结尾 → 只打一次 /v1/models，不会拼出 /v1/v1/models', async () => {
+    const f = scriptedFetch({
+      [`${BASE}/v1/models`]: { status: 404, body: 'not found' },
+    });
+    const r = await fetchModels({ baseUrl: `${BASE}/v1`, authToken: TOKEN, fetchImpl: f.impl });
+
+    assert.equal(r.ok, false);
+    assert.equal(f.calls.length, 1);
+    assert.deepEqual(r.tried, [`${BASE}/v1/models`]);
+    // 只试了一个地址 → 不该出现"两个地址都试过"这种谎话
+    assert.doesNotMatch(/** @type {string} */ (r.error), /两个地址/);
   });
 });
 

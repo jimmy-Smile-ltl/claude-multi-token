@@ -296,7 +296,8 @@ export CLAUDE_CODE_AUTO_COMPACT_WINDOW=786432
 
 #### 启动前校验（不是故障转移）
 
-`cmt exec` 在**真正启动之前**拉一次 `GET {baseUrl}/models`（**2 秒**超时），从 `models`
+`cmt exec` 在**真正启动之前**拉一次模型清单（先 `GET {baseUrl}/v1/models`、不认再退到
+`GET {baseUrl}/models`，见 §2.12 六；**2 秒**超时），从 `models`
 优先级里挑第一个**确实存在**的：
 
 | 情况 | 行为 |
@@ -944,7 +945,7 @@ JSON 非法、`version` 缺失或不是 1、出现禁键、未知键 → **报�
 |---|---|---|
 | 1/4 | **路径** | 文本框，预填 cwd；下方实时列出该目录的子目录（↑↓ 选、Tab 补全） |
 | 2/4 | **身份** | 列出已有 token（↑↓ 选）＋「+ 新建 token」（输入名字 + 粘贴 sk，sk 全程掩码显示） |
-| 3/4 | **模型** | 用该 token 拉 `GET {baseUrl}/models` → 列表；**空格勾选，勾选顺序即优先级**；`/` 过滤。失败时给 `[r] 重试 / [m] 手敲 id / [s] 跳过`——端点在**内网**，拉不到是常态 |
+| 3/4 | **模型** | 用该 token 拉模型清单（`/v1/models` 优先、裸 `/models` 回退，见 §2.12 六）→ 列表；**空格勾选，勾选顺序即优先级**；`/` 过滤。失败时给 `[r] 重试 / [m] 手敲 id / [s] 跳过`——端点在**内网**，拉不到是常态 |
 | 4/4 | **落点** | **两个都写**：全局 `config.bindings += {path, token}` **且**项目 `.cmt.json = {version, token, models}` |
 
 ⚠️ 直觉上的顺序是「选本地路径 → 获取模型 list → 输入 token」，但**没有 token 就拉不到
@@ -1009,12 +1010,26 @@ Ambiguous，而**本机 WT 1.24 没有 `ambiguousUnicodeWidth` 设置（那是 1
 
 #### 六、模型清单：**每次现拉**，拉到的另行登记
 
-**`/models` 有三个消费者，全部现拉、互不共用缓存**：① 面板第 3 步（本节四）；
-② 资源表的「拉取 / 全部拉取」（本节十二）；③ **启动前校验**（§2.5，超时 2 秒而不是 10 秒）。
+**`/models` 有四个消费者，全部现拉、互不共用缓存**：① 面板第 3 步（本节四）；
+② 资源表的「拉取 / 全部拉取」（本节十二）；③ **启动前校验**（§2.5，超时 2 秒而不是 10 秒）；
+④ **`cmt token add` 建完的自检**（§5，超时 5 秒，失败不影响退出码）。
 第三个消费者尤其不能拿 `resources.json` 顶替——缓存只喂下拉候选与资源表，
 "这个模型现在到底存不存在"必须问端点本人。
 
-`GET {baseUrl}/models`，头 `Authorization: Bearer <sk>`，`AbortSignal.timeout(10000)`。
+**候选 URL 两条，按序试**（`core/models-endpoint.js` 的 `modelsUrls()`）：
+
+| 顺序 | URL | 为什么 |
+|---|---|---|
+| 1 | `{baseUrl}/v1/models` | Messages 活在 `/v1` 下（`POST {baseUrl}/v1/messages`），清单按同一套规范也在 `/v1`——官方 API、DeepSeek 的 `/anthropic`、多数 one-api / new-api 中转 |
+| 2 | `{baseUrl}/models` | 少数简化过的中转只认裸 `/models`，留作回退 |
+
+`baseUrl` 已以 `/v1` 结尾（大小写不敏感）→ **只有一个候选**，绝不拼出 `/v1/v1/models`。
+
+★ **只在"拿到响应"之后才回退**：404 / 401 / 200 错误体都算拿到响应；网络层失败
+（DNS、连不上、超时）**不回退**——换路径一样连不上，再试一遍只是把等待翻倍。
+结果里的 `tried[]` 记着真发过请求的 URL；两个都失败时错误信息**必须带上两个地址**。
+
+头 `Authorization: Bearer <sk>`、`Accept: application/json`、`AbortSignal.timeout(10000)`。
 **绝不打印 token**；错误信息只带 HTTP 状态与响应体片段。
 
 每次进向导都现拉——**绝不拿旧清单冒充新清单**（§2.5「不记忆任何跨会话选择」）。
@@ -2326,7 +2341,13 @@ cmt bind <path> [--token <t>] [--url <u>] [--model <id>]
 cmt bind ls                         # 列出全部路径绑定
 cmt bind rm <path>
 cmt token add <name> --token <t> [--base-url <u>] [--cwd <path>] [--auth-mode token|key]
-              [--label <昵称>]
+              [--label <昵称>] [--no-probe]
+                                    # 建完打摘要（文件 / 密钥打码 / 端点 / 认证 / profile），
+                                    # 再**自检**：现拉一次模型清单（本节二·六④，5 秒超时），
+                                    # 打印「✓ N 个 · 实际生效的 URL」+ 前几个 id（超预算收成
+                                    # 「… 另有 N 个」），最后给三条下一步命令（bind / run / model set）
+                                    # ★ 自检失败**不改退出码**：token 已经落盘了
+                                    # ★ --no-probe = 不问端点（离线 / 端点还没起来）
 cmt token rm <name> [--purge] [--yes]
 cmt token show <name>               # token 打码显示：sk-****abcd；有昵称时多一行「昵称」
 cmt token edit <name> [--token <v>] [--base-url <u>] [--cwd <p>] [--auth-mode token|key]

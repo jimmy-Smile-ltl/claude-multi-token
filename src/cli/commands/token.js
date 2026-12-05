@@ -20,11 +20,12 @@ import { profileDir, profileNameFor, tokenPath } from '../../core/paths.js';
 import { parseEnvRef } from '../../core/resolve.js';
 import { AUTH_MODES, normalizeTokenLabel, validateTokenName } from '../../core/schema.js';
 import { deleteToken, loadConfig, loadToken, saveToken } from '../../core/store.js';
-import { maskSecret, renderRows } from '../format.js';
+import { fetchModels } from '../../platform/fetch-models.js';
+import { displayWidth, maskSecret, padEnd, renderRows } from '../format.js';
 
 export const tokenCommand = {
   spec: /** @type {any} */ ({
-    boolean: ['help', 'purge', 'yes'],
+    boolean: ['help', 'purge', 'yes', 'no-probe'],
     string: ['token', 'base-url', 'cwd', 'auth-mode', 'label'],
     alias: { h: 'help', y: 'yes' },
   }),
@@ -42,7 +43,7 @@ export const tokenCommand = {
 
     switch (sub) {
       case 'add':
-        return add(args, ctx);
+        return await add(args, ctx);
       case 'rm':
       case 'remove':
         return await rm(args, ctx);
@@ -61,6 +62,7 @@ export const tokenCommand = {
 const TOKEN_HELP = `cmt token <子命令>
 
   add <name> --token <密钥>   新建一个 token（--base-url / --cwd / --auth-mode / --label 可选）
+                              建完**顺手自检**：向端点要一次模型清单并打印，再给下一步用法
   rm <name> [--purge] [--yes] 删掉 token；默认**保留** profile（登录态与会话历史）
                               --purge 才连 profile 一起删，需二次确认（--yes 跳过）
   show <name>                 打码显示一个 token（有昵称时多一行「昵称」）
@@ -69,20 +71,39 @@ const TOKEN_HELP = `cmt token <子命令>
 
 选项
   --token <v>          密钥本身（也接受 \${ENV_VAR} 引用）
-  --base-url <u>       API 端点
+  --base-url <u>       API 端点（**不写 /v1**——cmt 会自己拼 \`{base}/v1/messages\`）
   --cwd <path>         该 token 默认落在哪个目录（cmt run <name> 不带 --cwd 时用它）
   --auth-mode token|key  token → ANTHROPIC_AUTH_TOKEN（默认）；key → ANTHROPIC_API_KEY
   --label <昵称>        展示用的昵称：可中文、可空格、≤32 字；**不参与身份**
+  --no-probe           建完**不**问端点要模型清单（离线 / 端点还没起来时用）
 
 ⚠️ 密钥以**明文**存在 tokens/<name>.json 里（§1.4：不加密存储）。
    介意的话就用 \${ENV_VAR} 引用，让密钥留在环境变量里。
 `;
 
+/** 自检超时：命令行里没人愿意等 10 秒——内网端点要么秒回、要么根本连不上。 */
+const PROBE_TIMEOUT_MS = 5000;
+
+/** 清单最多列几个（端点可能报几百个，全打出来会把输出淹掉）。 */
+const PROBE_SHOW_MAX = 6;
+
+/** 清单那一行最多占多少显示列；超了就少列几个，换成「另有 N 个」。 */
+const PROBE_LINE_MAX = 76;
+
 /**
- * @param {any} args
- * @param {import('../types.js').Ctx} ctx
+ * 建 token。**四件事，按顺序**：
+ *
+ *   1. 校验（schema）→ 2. 写盘（`tokens/<name>.json`，唯一落盘点）
+ *   3. 打摘要（文件 / 密钥打码 / 端点 / 认证 / profile）
+ *   4. 自检：真发一次 `GET {baseUrl}/v1/models`，把结果和「下一步怎么用」一起打出来
+ *
+ * ★ 第 4 步**不改变退出码**：清单拉不到是**常态**（中转站没实现 `/models`、
+ *   端点在内网、key 只对 messages 生效），而 token 已经写好了——报失败会骗人。
+ *   真正会让人觉得"建成功了没有"的，是那句 `✓ 已建 token` 加摘要。
+ *
+ * ★ 摘要**先打**、自检**后打**：自检最多要等 5 秒，先让用户看见「文件在哪」。
  */
-function add(args, ctx) {
+async function add(args, ctx) {
   const name = validateTokenName(args._[1]);
   const value = args.token;
   if (value === undefined) {
@@ -112,16 +133,162 @@ function add(args, ctx) {
 
   saveToken({ home: ctx.home, token });
 
-  process.stdout.write(
-    `✓ 已建 token "${name}"\n` +
-      renderRows([
-        ['文件', tokenPath(ctx.home, name)],
-        ['密钥', displayAuth(value)],
-        ['profile', profileDir(ctx.home, name)],
-      ]) +
-      `\n\n  下一步：把它绑到一个目录——\`cmt bind <目录> --token ${name}\`\n`,
-  );
+  const { config } = loadConfig({ home: ctx.home });
+
+  /** @type {[string, string][]} */
+  const rows = [
+    ['文件', tokenPath(ctx.home, name)],
+    ['密钥', displayAuth(value)],
+    ['端点', baseUrlText(token, config)],
+    ['认证', authModeText(token.authMode)],
+    ...(token.label === undefined ? [] : [/** @type {[string, string]} */ (['昵称', token.label])]),
+    ['profile', profileDir(ctx.home, name)],
+  ];
+
+  process.stdout.write(`✓ 已建 token "${name}"\n${renderRows(rows)}\n`);
+
+  const probe = args['no-probe'] === true
+    ? { kind: 'skip', reason: '跳过（--no-probe）' }
+    : await probeModels(token, ctx, config);
+
+  process.stdout.write(`\n${probeBlock(probe)}\n${nextSteps(name)}\n`);
   return EXIT.OK;
+}
+
+/**
+ * 自检：要一次模型清单（§2.12 六）。**永不抛**——失败也是返回值。
+ *
+ * 三种"跳过"都算正常，各有各的原因，所以分开说：
+ * 没有端点 / 端点或密钥是 `${VAR}` 而变量没设置 / 用户 `--no-probe`。
+ *
+ * @param {any} token
+ * @param {import('../types.js').Ctx} ctx
+ * @param {any} config
+ * @returns {Promise<{ kind: 'ok', ids: string[], url: string } | { kind: 'fail', error: string } | { kind: 'skip', reason: string }>}
+ */
+async function probeModels(token, ctx, config) {
+  const baseRaw = token.baseUrl ?? config.defaults?.baseUrl ?? '';
+  if (baseRaw === '') {
+    return { kind: 'skip', reason: '没有端点，跳过（之后 `cmt token edit ' + token.name + ' --base-url <url>` 补）' };
+  }
+
+  const base = resolveRef(baseRaw, ctx.env);
+  if (base === null) {
+    return { kind: 'skip', reason: `${baseRaw} 没设置，跳过` };
+  }
+
+  const raw = String(token.authToken ?? '');
+  const secret = resolveRef(raw, ctx.env);
+  if (secret === null) {
+    const ref = parseEnvRef(raw);
+    return { kind: 'skip', reason: `${ref === null ? '密钥是空的' : `环境变量 ${ref.name} 没设置`}，跳过` };
+  }
+
+  const r = await fetchModels({ baseUrl: base, authToken: secret, timeoutMs: PROBE_TIMEOUT_MS });
+  return r.ok ? { kind: 'ok', ids: r.ids, url: String(r.url) } : { kind: 'fail', error: r.error ?? '未知错误' };
+}
+
+/**
+ * 自检结果 → 一到两行。
+ *
+ * `✓` 那行**必须带上 URL**：用户看一眼就知道它打的是 `/v1/models` 还是裸 `/models`
+ * （回退发生了没有），而"我填的端点到底对不对"正是建完 token 最想问的那件事。
+ *
+ * @param {Awaited<ReturnType<typeof probeModels>>} p
+ */
+function probeBlock(p) {
+  if (p.kind === 'skip') return `  模型清单  — ${p.reason}`;
+  if (p.kind === 'fail') return `  模型清单  ✗ ${p.error}`;
+  if (p.ids.length === 0) {
+    return `  模型清单  ✓ 端点回了空表 · ${p.url}\n`
+      + '            （不影响使用：模型不勾就由 Claude Code 自己谈）';
+  }
+  return `  模型清单  ✓ ${p.ids.length} 个 · ${p.url}\n            ${fitIds(p.ids)}`;
+}
+
+/**
+ * 前几个 id 拼一行；超出预算就截断成「… 另有 N 个」。
+ *
+ * 为什么要两个上限：中转站可能报几百个模型（数量上限），而模型 id 本身也可能很长
+ * （宽度上限）。只设数量会在长 id 的端点上撑爆一行，只设宽度会在短 id 上列出一屏幕。
+ *
+ * @param {string[]} ids
+ * @returns {string}
+ */
+function fitIds(ids) {
+  /** @type {string[]} */
+  const parts = [];
+  let used = 0;
+  for (const id of ids) {
+    if (parts.length >= PROBE_SHOW_MAX) break;
+    const cost = (parts.length === 0 ? 0 : 3) + displayWidth(id); // ' · '
+    if (used + cost > PROBE_LINE_MAX) break;
+    parts.push(id);
+    used += cost;
+  }
+  // 第一个 id 就超宽 → 至少给一个（截断），否则这一行只剩「另有 N 个」，什么都没说
+  if (parts.length === 0) {
+    const first = String(ids[0] ?? '');
+    parts.push(displayWidth(first) > 60 ? `${first.slice(0, 57)}…` : first);
+  }
+  const rest = ids.length - parts.length;
+  return parts.join(' · ') + (rest > 0 ? `  … 另有 ${rest} 个` : '');
+}
+
+/**
+ * 下一步用法。**三条命令按"马上要做的事"排序**，不是按命令表顺序。
+ * @param {string} name
+ */
+function nextSteps(name) {
+  /** @type {[string, string][]} */
+  const cmds = [
+    [`cmt bind <目录> --token ${name}`, '把这个目录交给它；之后在目录里直接 `cmt run`'],
+    [`cmt run ${name}`, '立刻用它开一个窗口'],
+    [`cmt model set <id> --token ${name}`, '固定模型（不设就由 Claude Code 自己谈）'],
+  ];
+  const w = Math.max(...cmds.map(([c]) => displayWidth(c)));
+  return ['', '  下一步', ...cmds.map(([c, d]) => `    ${padEnd(c, w)}  ${d}`)].join('\n');
+}
+
+/**
+ * 端点那一行的值：token 自己的 > 全局默认 > 都没有。
+ *
+ * ★ 提到"全局默认"是有用的：`baseUrl` 不写是**合法**的（继承全局），
+ *   而用户看到"（未声明）"会以为漏了一步。
+ *
+ * @param {any} token
+ * @param {any} config
+ */
+function baseUrlText(token, config) {
+  if (token.baseUrl !== undefined) return displayUrl(token.baseUrl);
+  const d = config.defaults?.baseUrl;
+  return d ? `（未声明 → 全局默认 ${d}）` : '（未声明，也没有全局默认 → 启动时会报缺项）';
+}
+
+/**
+ * @param {string | undefined} m
+ */
+function authModeText(m) {
+  return m === 'key'
+    ? 'key → ANTHROPIC_API_KEY（x-api-key）'
+    : 'token → ANTHROPIC_AUTH_TOKEN（Authorization: Bearer）';
+}
+
+/**
+ * `${VAR}` → 值。**不是引用**时原样返回；引用而变量没设置/为空 → `null`。
+ *
+ * ⚠️ 判据走共享的 `parseEnvRef`，与启动路径同一套（§2.4）——自检要是认错引用，
+ *   它会拿六个字面字符去当密钥试，然后报一个"401"，把人引到完全错误的方向。
+ *
+ * @param {string} raw
+ * @param {Record<string, string | undefined>} env
+ * @returns {string | null}
+ */
+function resolveRef(raw, env) {
+  const ref = parseEnvRef(raw);
+  if (ref === null) return raw;
+  const v = env[ref.name];
+  return v === undefined || v === '' ? null : v;
 }
 
 /**

@@ -2,7 +2,15 @@
 /**
  * ★ **全项目唯一的网络代码**（§2.12 六 / §4.2）。
  *
- * `GET <baseUrl>/models` —— 面板向导第 3 步用它列出可勾选的模型。
+ * `GET {baseUrl}/v1/models`（不行再退到 `{baseUrl}/models`）—— 面板向导第 3 步、
+ * 资源表的「拉取」、启动前校验，以及 `cmt token add` 建完 token 后的自检都用它。
+ *
+ * ## ★ `/v1` 优先，裸 `/models` 回退
+ *
+ * 说 Anthropic Messages 的端点活在 `/v1` 下（`POST {baseUrl}/v1/messages`），
+ * 按同一规范清单就在 `/v1/models`。**完整 URL 一般都带 `/v1`**，所以先试它；
+ * 少数简化过的中转只认裸 `/models`，留作第二跳。候选表由
+ * `core/models-endpoint.js` 的 `modelsUrls()` 给，这里只负责按顺序试。
  *
  * ─────────────────────────────────────────────────────────────
  * ## 为什么它必须住在 `platform/`
@@ -34,14 +42,14 @@
  * ─────────────────────────────────────────────────────────────
  */
 
-import { modelsUrl, parseModelsResponse } from '../core/models-endpoint.js';
+import { modelsUrls, parseModelsResponse } from '../core/models-endpoint.js';
 
 /** 默认超时。内网端点要么秒回、要么根本连不上，10 秒足够区分这两者。 */
 export const DEFAULT_TIMEOUT_MS = 10000;
 
 /**
  * @typedef {object} FetchModelsInput
- * @property {string} baseUrl       端点根地址（尾斜杠随缘，`modelsUrl()` 会处理）
+ * @property {string} baseUrl       端点根地址（尾斜杠随缘，`modelsUrls()` 会处理）
  * @property {string} authToken     明文密钥；**只用于这一个请求头**
  * @property {number} [timeoutMs]
  * @property {typeof globalThis.fetch} [fetchImpl]  测试注入用
@@ -57,6 +65,8 @@ export const DEFAULT_TIMEOUT_MS = 10000;
  * @property {number | null} status HTTP 状态码；**没发出去**（拼 URL 就失败了）时为 `null`
  * @property {string | null} error
  * @property {string | null} url    实际请求的 URL——报错时用户要靠它判断"是不是打错了地址"
+ * @property {string[]} tried       真的发过请求的 URL（按尝试顺序）。成功时最后一项 = `url`；
+ *                                  `tried.length > 1` 说明走了 `/v1` 回退。
  */
 
 /**
@@ -77,19 +87,24 @@ export async function fetchModels(input) {
 }
 
 /**
+ * 按候选顺序试：`{baseUrl}/v1/models` → `{baseUrl}/models`（`modelsUrls()`）。
+ *
+ * ★ 只在**拿到响应**之后才回退。网络层失败（DNS、连不上、超时）换个路径
+ *   一样连不上——再等一遍只会把面板多卡 10 秒、把启动前校验多卡 2 秒。
+ *
  * @param {FetchModelsInput} input
  * @returns {Promise<FetchModelsResult>}
  */
 async function fetchModelsRaw(input) {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  /** @type {string} */
-  let url;
+  /** @type {string[]} */
+  let urls;
   try {
-    url = modelsUrl(input.baseUrl);
+    urls = modelsUrls(input.baseUrl);
   } catch (err) {
     // 纯函数那一半的报错（baseUrl 是空的）——原样转成结果，不往上抛
-    return { ok: false, ids: [], pricing: {}, status: null, error: messageOf(err), url: null };
+    return { ok: false, ids: [], pricing: {}, status: null, error: messageOf(err), url: null, tried: [] };
   }
 
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
@@ -100,17 +115,50 @@ async function fetchModelsRaw(input) {
       pricing: {},
       status: null,
       error: `这个 Node 没有 fetch（需要 Node 18+，当前 ${process.version}）`,
-      url,
+      url: urls[0],
+      tried: [],
     };
   }
 
+  /** @type {string[]} */
+  const tried = [];
+  /** @type {FetchModelsResult | null} */
+  let last = null;
+
+  for (const url of urls) {
+    tried.push(url);
+    last = await attempt(fetchImpl, url, input.authToken, timeoutMs);
+    if (last.ok) return { ...last, tried };
+    // 网络层没拿到响应 → 换路径也没用；有响应（404/401/错误体）→ 试下一个
+    if (last.status === null) break;
+  }
+
+  if (last === null) {
+    // `modelsUrls()` 的契约是至少一项，走不到这里；留着是为了不假装"不可能"。
+    return { ok: false, ids: [], pricing: {}, status: null, error: '没有可尝试的地址', url: null, tried };
+  }
+
+  // 报的是**最后一次**的错误，但把另一条也带上——见 `withTried()`
+  return { ...last, tried, error: last.error === null ? null : withTried(last.error, tried) };
+}
+
+/**
+ * 发一次请求并解析。**不抛**，失败也是返回值。
+ *
+ * @param {typeof globalThis.fetch} fetchImpl
+ * @param {string} url
+ * @param {string} authToken
+ * @param {number} timeoutMs
+ * @returns {Promise<FetchModelsResult>}
+ */
+async function attempt(fetchImpl, url, authToken, timeoutMs) {
   /** @type {Response} */
   let res;
   try {
     res = await fetchImpl(url, {
       method: 'GET',
       headers: {
-        Authorization: `Bearer ${input.authToken}`,
+        Authorization: `Bearer ${authToken}`,
         Accept: 'application/json',
       },
       // ★ 超时必须自己带：没有它，一个不响应的内网地址会让面板**永远卡在第 3 步**，
@@ -118,7 +166,7 @@ async function fetchModelsRaw(input) {
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    return { ok: false, ids: [], pricing: {}, status: null, error: safeMessage(err, timeoutMs, url), url };
+    return { ok: false, ids: [], pricing: {}, status: null, error: safeMessage(err, timeoutMs, url), url, tried: [url] };
   }
 
   /** @type {string} */
@@ -133,6 +181,7 @@ async function fetchModelsRaw(input) {
       status: res.status,
       error: `读响应体失败：${safeMessage(err, timeoutMs, url)}`,
       url,
+      tried: [url],
     };
   }
 
@@ -142,14 +191,34 @@ async function fetchModelsRaw(input) {
 
   if (!res.ok) {
     const detail = parsed.error ?? snippetOf(text);
-    return { ok: false, ids: [], pricing: {}, status: res.status, error: `HTTP ${res.status}：${detail}`, url };
+    return { ok: false, ids: [], pricing: {}, status: res.status, error: `HTTP ${res.status}：${detail}`, url, tried: [url] };
   }
 
   if (parsed.error !== null) {
-    return { ok: false, ids: [], pricing: {}, status: res.status, error: parsed.error, url };
+    return { ok: false, ids: [], pricing: {}, status: res.status, error: parsed.error, url, tried: [url] };
   }
 
-  return { ok: true, ids: parsed.ids, pricing: parsed.pricing, status: res.status, error: null, url };
+  return {
+    ok: true,
+    ids: parsed.ids,
+    pricing: parsed.pricing,
+    status: res.status,
+    error: null,
+    url,
+    tried: [url],
+  };
+}
+
+/**
+ * 两个地址都试过时，把另一个也写进错误里——否则用户只会去查最后那个 URL，
+ * 而"先试的 `/v1/models` 404 了"才是他需要知道的那条信息。
+ *
+ * @param {string} error
+ * @param {string[]} tried
+ */
+function withTried(error, tried) {
+  if (tried.length < 2) return error;
+  return `${error}（两个地址都试过：${tried.join('、')}）`;
 }
 
 // ───────────────────────────── 内部 ─────────────────────────────

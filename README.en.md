@@ -243,7 +243,33 @@ The second line decides **which directory uses it**; without a binding you can s
 | `--label <name>` | Display-only label (Chinese and spaces fine); **never part of the identity** |
 | `--auth-mode token\|key` | `token` (default) → `Authorization: Bearer`; `key` → `x-api-key` |
 | `--cwd <path>` | This token's default directory |
+| `--no-probe` | Don't ask the endpoint for its model list after creating (offline, or the endpoint isn't up yet) |
 | `${VAR}` | Both `--token` and `--base-url` accept a whole-string env reference — neither has to land on disk |
+
+Once the token is written it **self-checks**: it asks the endpoint for the model list once and prints
+the result together with what to do next (the CLI speaks Chinese; this is the real output):
+
+```text
+✓ 已建 token "relay-a"
+  文件     /home/me/.claude-multi-token/tokens/relay-a.json
+  密钥     sk-****abcd
+  端点     https://relay.example.com
+  认证     token → ANTHROPIC_AUTH_TOKEN（Authorization: Bearer）
+  profile  /home/me/.claude-multi-token/profiles/relay-a
+
+  模型清单  ✓ 12 个 · https://relay.example.com/v1/models
+            claude-sonnet-5 · claude-opus-5 · deepseek-chat  … 另有 9 个
+
+  下一步
+    cmt bind <目录> --token relay-a     把这个目录交给它；之后在目录里直接 `cmt run`
+    cmt run relay-a                     立刻用它开一个窗口
+    cmt model set <id> --token relay-a  固定模型（不设就由 Claude Code 自己谈）
+```
+
+The list shows the first few ids and folds the rest into `… 另有 N 个`. **A failed fetch does not
+fail the add**: that line reads `✗` plus the reason (no `/models` on the endpoint, an intranet host
+that isn't reachable, the official API wanting `x-api-key`), and the exit code is still 0 — the
+token is already on disk.
 
 The secret is stored in **plaintext** in `tokens/<name>.json`; if that bothers you, use a `${VAR}`
 reference and keep the value in the environment (see [Scenario 1](#scenario-1-get-one-token-working)).
@@ -253,15 +279,25 @@ The address does not have to be complete up front: add it later with
 
 ### The model list: ask the endpoint
 
-Yes — it is one `GET`. The console/panel model step, the resource table's **Fetch** button and the
-pre-launch check all send the same request:
+Yes — it is one `GET`. The console/panel model step, the resource table's **Fetch** button, the
+pre-launch check and `cmt token add`'s self-check all send the same request:
 
 | Item | Value |
 |---|---|
-| URL | `{baseUrl}/models` — trailing slashes trimmed, concatenated as-is, **no extra `/v1`** |
+| URL | `{baseUrl}/v1/models` first, **falling back to** `{baseUrl}/models`; a `baseUrl` already ending in `/v1` gets only the first |
 | Headers | `Authorization: Bearer <secret>`, `Accept: application/json` |
-| Timeout | 10 s in the console/panel; 2 s for the pre-launch check |
+| Timeout | 10 s in the console/panel; 5 s for the `cmt token add` self-check; 2 s for the pre-launch check |
 | Cache | none — fetched fresh every time |
+
+**Why `/v1` first**: Anthropic Messages endpoints live under `/v1` (`POST {baseUrl}/v1/messages`),
+so on the same convention the list is at `/v1/models` — the official API, DeepSeek's `/anthropic`,
+and most one-api / new-api relays all do this. A few simplified relays only serve bare `/models`, so
+that is kept as the fallback. **The fallback only happens after a response arrives**: 404, 401 and a
+200-with-error-body all count; unreachable / timed out **does not** retry the other path — a different
+path is equally unreachable, it would only double the wait.
+
+The URL the `token add` self-check prints is the one that **actually answered**: `/v1/models` or bare
+`/models` tells you at a glance which camp your endpoint is in.
 
 **There is no cross-platform standard**, but all three common shapes are understood:
 
@@ -284,6 +320,8 @@ Bearer normally work.
 To check without `cmt`:
 
 ```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/models" | head -c 400
+# if that 404s, drop the /v1 and try again
 curl -s -H "Authorization: Bearer $KEY" "$BASE/models" | head -c 400
 ```
 
@@ -320,10 +358,10 @@ through `ANTHROPIC_CUSTOM_HEADERS` — see Claude Code's docs for the exact form
 `env` is injected as-is; a value of `""` removes an inherited variable of the same name.
 
 **Model names come from the endpoint**, not from `cmt`:
-`cmt model set --token relay-a 'deepseek-flash[1m]'`. The console and panel try
-`GET {baseUrl}/models` for the dropdown (details in
-[The model list](#the-model-list-ask-the-endpoint)); on an intranet, or when the endpoint does not
-implement that route, type the id by hand.
+`cmt model set --token relay-a 'deepseek-flash[1m]'`. The console and panel ask
+`GET {baseUrl}/v1/models` first and fall back to `GET {baseUrl}/models` for the dropdown (details in
+[The model list](#the-model-list-ask-the-endpoint)); on an intranet, or when the endpoint implements
+neither route, type the id by hand.
 
 **Three checks**:
 
@@ -705,8 +743,9 @@ columns — the **left rail** counts your projects by status (click one to filte
     untouched**. A `""` value is meaningful: injection **drops the inherited variable**; saving `{}`
     **deletes the key** and returns to inheritance. Success is judged by the **receipt matching the
     draft**, not by a toast.
-  - A row that has never been fetched reads 「未拉取」; 「拉取」 asks `GET {baseUrl}/models` right
-    now, and 「全部拉取」 in the header asks every token at once, answering with
+  - A row that has never been fetched reads 「未拉取」; 「拉取」 asks the endpoint for its model list
+    right now (`/v1/models` first, bare `/models` if that isn't recognized), and 「全部拉取」 in the
+    header asks every token at once, answering with
     「拉取完成：N 成功 · M 失败」. What comes back is recorded in
     `~/.claude-multi-token/resources.json` (each entry carries its `url` and `fetchedAt`), so the
     model dropdown offers the server's real ids next to the ones you declared. **Change a token's
@@ -779,9 +818,10 @@ Arrow keys to select, **Enter to launch** (same as `cmt run` — opens a new tab
 every token no binding references, and `+ 新建…`. The question the panel answers is *"where do I
 want to start"* — a token is only part of the answer.
 
-**Wizard step 3 fetches `GET {baseUrl}/models`.** Relays are often on an intranet, or don't
-implement the endpoint at all, so a failed fetch offers three ways out: `[r]` retry · `[m]` type an
-id by hand · `[s]` skip. **A failed fetch never traps you here.**
+**Wizard step 3 fetches the model list** (`/v1/models` first, bare `/models` if that isn't
+recognized). Relays are often on an intranet, or implement neither route, so a failed fetch offers
+three ways out: `[r]` retry · `[m]` type an id by hand · `[s]` skip. **A failed fetch never traps you
+here.**
 
 **Wizard step 4 writes two places at once**: a binding in the global `config.json`, **and** a
 `.cmt.json` in that directory (below). The directory then carries its own identity — even if the
@@ -1664,7 +1704,7 @@ Config
   cmt bind <path> [--token <t>] [--url <u>] [--model <id>]
   cmt bind ls [--json]
   cmt bind rm <path>
-  cmt token add <name> --token <t> [--base-url <u>] [--cwd <p>] [--auth-mode token|key]
+  cmt token add <name> --token <t> [--base-url <u>] [--cwd <p>] [--auth-mode token|key] [--no-probe]
   cmt token rm <name> [--purge] [--yes]
   cmt token show <name>
   cmt token edit <name> [--token <v>] [--base-url <u>] [--cwd <p>] [--auth-mode token|key]
