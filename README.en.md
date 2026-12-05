@@ -17,6 +17,11 @@
 
 </div>
 
+**`claude-multi-token` (command `cmt`) is a multi-instance manager for Claude Code.** Run several
+sessions on one machine, each wired to its own token (key), its own API endpoint (the official API,
+a vendor's Anthropic-compatible endpoint, a relay, or a corporate gateway) and its own model —
+switch identity by changing directory or adding one flag, never by editing a global config.
+
 Claude Code reads one set of environment variables: `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
 `ANTHROPIC_MODEL` and friends. One account, one relay, one model — per machine.
 
@@ -48,7 +53,9 @@ cd D:/work/client-b && cmt run                # ...and one wired to deepseek, si
 | **Token pool and cost** | Probe relay keys with one minimal request each, let the pool pick, and read calls / input / output / spend per model from the transcripts Claude Code already writes. |
 | **Session registry and mailbox** | `cmt sessions` shows every window as `live` / `ended` / `dead` with its unread count; `cmt resume` brings a closed one back with `-c`; `cmt msg` leaves a note the agent reads when you tell it to. |
 
-**Quick start** — Claude Code must already be installed (see [Install](#install)). Two routes, pick one:
+## Quick start
+
+Claude Code must already be installed (see [Install](#install)). Two routes, pick one:
 
 - **Graphical**: bare `cmt` opens the [web console](#adding-a-token) — **three fields**
   (name / secret / endpoint) and the token exists; the wizard on the same page then picks the
@@ -71,12 +78,12 @@ cmt run
 
 | Start here | Reference | Background |
 |---|---|---|
-| [The problem](#the-problem-one-machine-one-claude-code-identity) | [Commands](#commands) | [In practice: five windows, five jobs](#in-practice-five-windows-five-jobs) |
-| [Install](#install) | [Configuration files](#configuration-files) | [Windows or subagents?](#windows-or-subagents) |
-| [Usage guide](#usage-guide) · [Adding a token](#adding-a-token) | [Model failover](#model-failover-why-its-manual) | [Design notes](./docs/design.md) |
-| [What the flags change](#what-the-flags-actually-change) | [The token pool](#the-token-pool) | [FAQ](#faq) |
-| [Concepts](#concepts) | [Sessions and mailbox](#the-session-registry-and-the-mailbox) | [Pitfalls](#pitfalls) |
-| [Pairing tokens with endpoints](#pairing-tokens-with-endpoints) | [Security model](#security-model) · [Platform support](#platform-support) | [What cmt doesn't do](#what-cmt-doesnt-do) |
+| [Quick start](#quick-start) · [The problem](#the-problem-one-machine-one-claude-code-identity) | [Commands](#commands) | [In practice: five windows, five jobs](#in-practice-five-windows-five-jobs) |
+| [Install](#install) · [Adding a token](#adding-a-token) | [Configuration files](#configuration-files) | [Windows or subagents?](#windows-or-subagents) |
+| [Usage guide](#usage-guide) | [Model failover](#model-failover-why-its-manual) | [Design notes](./docs/design.md) |
+| [Concepts](#concepts) | [The token pool](#the-token-pool) | [FAQ](#faq) |
+| [What the flags change](#what-the-flags-actually-change) · [Pairing tokens with endpoints](#pairing-tokens-with-endpoints) | [Sessions and mailbox](#the-session-registry-and-the-mailbox) | [Pitfalls](#pitfalls) |
+| [Platform support](#platform-support) · [Security model](#security-model) | [What cmt doesn't do](#what-cmt-doesnt-do) | [See also](#see-also) |
 
 ---
 
@@ -97,8 +104,9 @@ export CLAUDE_CODE_EFFORT_LEVEL=max
 export CLAUDE_CODE_AUTO_COMPACT_WINDOW=786432
 ```
 
-Project A's key and project B's key fight over the same slots. Switching means re-exporting
-everything by hand, every time, and there is no way to have two of them live at once.
+Project A's key and project B's key fight over the same variable names. Switching means
+re-exporting everything by hand, every time; two terminals can hold two identities, but only if you
+remember which one you exported in each — and those commands stay in your shell history.
 
 `cmt` makes that block a **per-path config**:
 
@@ -107,6 +115,19 @@ cmt bind D:/work/client-a --token relay-a
 cmt bind D:/work/client-b --token relay-b
 cmt run            # in D:/work/client-a → opens a session wired to relay-a
 ```
+
+Side by side with the usual approaches:
+
+| | Manual `export` | One launcher script per project | `cmt` |
+|---|---|---|---|
+| Two identities at once | Yes, but every terminal has to be set up by hand | Yes, one script per project | Yes — just `cd` |
+| Switching project / opening a window | Re-type it | Remember to run that script | `cmt run` |
+| Where the key lands | Shell history, `.bashrc` / `setx` | Often inside the script, taken along by `git add` | Only `tokens/<name>.json`; can be a whole-string `${VAR}` |
+| What a mistake costs | A 401, at the endpoint | A 401, at the endpoint | The launch refuses up front and names the missing piece and the next command |
+
+**Fits** if you juggle several clients, relays or accounts, or want parallel windows on different
+models. **Overkill** if you only swap one key now and then — `cmt token edit` works, but a plain
+`export` is less ceremony.
 
 ---
 
@@ -1217,7 +1238,17 @@ and names the one that's missing:
 
 ### Config cascade
 
-Highest priority first. Every resolved value can say which layer it came from.
+```mermaid
+flowchart TB
+    A["① global config.json · defaults"] --> B["② token · tokens/name.json"]
+    B --> C["③ path binding · longest prefix wins"]
+    C --> D["④ project .cmt.json · nearest one upwards"]
+    D --> E["⑤ command-line flags"]
+    E --> F(["this session: cwd · token · baseUrl · models[0]"])
+```
+
+The further down, the higher the priority. Highest first — every resolved value can say which
+layer it came from:
 
 | Element | Resolution order (left = wins) |
 |---------|-------------------------------|
@@ -2221,6 +2252,26 @@ Deleting `~/.claude-multi-token/` removes the tokens, bindings, and every profil
 
 ## FAQ
 
+### How do I run two Claude Code sessions with different tokens?
+
+Two `token add`s create two identities, two `bind`s give one directory to each, and then you run
+`cmt run` inside each directory:
+
+```bash
+cmt token add corp     --token '${CORP_KEY}'     --base-url https://relay.example.com
+cmt token add deepseek --token '${DEEPSEEK_KEY}' --base-url https://api.deepseek.com/anthropic
+
+cmt bind D:/work/client-a --token corp
+cmt bind D:/work/client-b --token deepseek
+
+cd D:/work/client-a && cmt run     # this window uses corp
+cd D:/work/client-b && cmt run     # this one uses deepseek, side by side
+```
+
+Each session gets its own profile (`CLAUDE_CONFIG_DIR`), its own history and its own quota — they
+never cross. Prefer clicking to typing? Bare `cmt` opens the web console: three fields create a
+token, the wizard then picks the directory and ticks the models.
+
 ### Is this an official Anthropic tool?
 
 No. `cmt` is an independent launcher that starts the `claude` binary already on your machine. It
@@ -2230,11 +2281,12 @@ Claude Code at a per-token profile.
 
 ### How is this different from exporting `ANTHROPIC_*` variables myself?
 
-Exporting gives you **one** identity per machine, fixed when the shell starts. `cmt` resolves the
-identity **per directory** at launch time, so several sessions with different tokens run at once
-without a single `export`. It also adds what a shell function cannot: a per-token profile
-directory, a model priority list per token or path, a dry run that masks every secret, and a
-launch that fails loudly when one of the four elements is missing.
+Manual exports can give two terminals two identities — but every new window starts over, the
+commands stay in your shell history, and once they land in `.bashrc` or `setx` the whole machine is
+stuck on one. `cmt` resolves the identity **per directory** at launch time, so several sessions
+with different tokens run at once without a single `export`. It also adds what a shell function
+cannot: a per-token profile directory, a model priority list per token or path, a dry run that
+masks every secret, and a launch that fails loudly when one of the four elements is missing.
 
 ### Will a relay with unusual model names break it?
 
@@ -2340,7 +2392,7 @@ imports `node:http`** (and the only one that installs a `SIGINT` handler, which 
 exception" above still holds). The two halves meet at a JSON shape that a test asserts key by key.
 
 ```bash
-npm test                         # node --test — 1566 tests, no network, no claude required
+npm test                         # node --test — 1700+ tests, no network, no claude required
 node scripts/verify-ui-real.mjs  # asserts the panel's Windows facts (M1–M7) into ui-real-report.json
 ```
 

@@ -17,6 +17,10 @@
 
 </div>
 
+**`claude-multi-token`（命令 `cmt`）是 Claude Code 的多开管理器。** 同一台机器上同时开多个会话，
+每个会话接自己的 token（key）、自己的 API 端点（官方 API / 厂商兼容端点 / 中转站 / 公司内网）
+和自己的模型；换目录或加一个参数就换身份，从不改全局配置。
+
 Claude Code 只认一套环境变量：`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、
 `ANTHROPIC_MODEL`……一台电脑，一个账号、一个中转站、一个模型。
 
@@ -46,7 +50,9 @@ cd D:/work/client-b && cmt run                # 再开一个，接 deepseek，�
 | **Token 池与花费** | 每个 key 一次最小真实请求探活，池子按策略挑号；调用数 / 输入 / 输出 / 花费从 Claude Code 已写下的本地记录里算。 |
 | **会话在场与消息信箱** | `cmt sessions` 把每个窗口标成 `live` / `ended` / `dead` 并带上未读数；`cmt resume` 用 `-c` 把关掉的窗口接回来；`cmt msg` 投一张便条，你说一声 agent 才会去读。 |
 
-**快速开始**——先确保 Claude Code 已安装（见[安装](#安装)）。两条路，任选一条：
+## 快速开始
+
+先确保 Claude Code 已安装（见[安装](#安装)）。两条路，任选一条：
 
 - **图形界面**：裸敲 `cmt` 打开[网页控制台](#添加一个-token)，**三个框**（名字 / 密钥 / 端点）建好
   token；同一页的向导再挑目录、勾模型——模型清单直接向端点要，拉不到就手敲——第 4 步
@@ -67,16 +73,16 @@ cmt run
 
 | 从这里开始 | 参考 | 背景 |
 |---|---|---|
-| [它解决什么问题](#它解决什么问题) | [命令一览](#命令一览) | [实战：五个窗口、五个独立任务](#实战五个窗口五个独立任务) |
-| [安装](#安装) | [配置文件](#配置文件) | [多窗口还是 subagent](#多窗口还是-subagent) |
-| [使用指南](#使用指南) · [添加一个 token](#添加一个-token) | [模型故障转移](#模型故障转移为什么是人工的) | [设计文档](./docs/design.zh-CN.md) |
-| [参数的实际效果](#参数的实际效果) | [Token 池](#token-池) | [常见问题](#常见问题) |
-| [核心概念](#核心概念) | [会话在场与消息信箱](#会话在场与消息信箱) | [坑](#坑) |
-| [组合多个 token 与 API 端点](#组合多个-token-与-api-端点) | [安全模型](#安全模型) · [平台支持](#平台支持) | [cmt 明确不做](#cmt-明确不做) |
+| [快速开始](#快速开始) · [它解决什么问题](#它解决什么问题一台机器多个-claude-code-身份) | [命令一览](#命令一览) | [实战：五个窗口、五个独立任务](#实战五个窗口五个独立任务) |
+| [安装](#安装) · [添加一个 token](#添加一个-token) | [配置文件](#配置文件) | [多窗口还是 subagent](#多窗口还是-subagent) |
+| [使用指南](#使用指南) | [模型故障转移](#模型故障转移为什么是人工的) | [设计文档](./docs/design.zh-CN.md) |
+| [核心概念](#核心概念) | [Token 池](#token-池) | [常见问题](#常见问题) |
+| [参数的实际效果](#参数的实际效果) · [组合多个 token 与 API 端点](#组合多个-token-与-api-端点) | [会话在场与消息信箱](#会话在场与消息信箱) | [坑](#坑) |
+| [平台支持](#平台支持) · [安全模型](#安全模型) | [cmt 明确不做](#cmt-明确不做) | [另见](#另见) |
 
 ---
 
-## 它解决什么问题
+## 它解决什么问题：一台机器，多个 Claude Code 身份
 
 你想同时开三个 Claude Code 会话，各接一个中转站 / 账号。
 但环境变量只有一套：
@@ -93,8 +99,8 @@ export CLAUDE_CODE_EFFORT_LEVEL=max
 export CLAUDE_CODE_AUTO_COMPACT_WINDOW=786432
 ```
 
-A 项目的 key 和 B 项目的 key 抢同一个槽位。切项目就得手工重 export 一遍，
-而且**根本没法让两个同时存在**。
+A 项目和 B 项目的 key 抢同一组变量名。切项目就得手工重 export 一遍；想让两个终端同时
+开着，就得记住每个终端里 export 的是谁——而这些命令还留在 shell 历史里。
 
 `cmt` 把上面那坨变成**按路径解析的配置**：
 
@@ -103,6 +109,18 @@ cmt bind D:/work/client-a --token relay-a
 cmt bind D:/work/client-b --token relay-b
 cmt run            # 在 D:/work/client-a 里跑 → 开的会话接 relay-a
 ```
+
+和常见做法摆在一起：
+
+| | 手工 `export` | 每个项目一个启动脚本 | `cmt` |
+|---|---|---|---|
+| 两个身份同时用 | 能，但每个终端都得手工设一遍 | 能，每个项目一份脚本 | 能，`cd` 过去就是 |
+| 换项目 / 新窗口 | 重敲一遍 | 记得先跑那个脚本 | `cmt run` |
+| 密钥落在哪 | shell 历史、`.bashrc` / `setx` | 常常就写在脚本里，被 `git add` 带走 | 只在 `tokens/<名>.json`，可整串 `${VAR}` 引用 |
+| 缺了东西会怎样 | 到端点才 401 | 到端点才 401 | 启动前直接失败，并指名缺哪一项、下一条该敲什么 |
+
+**适合**：同时维护多个客户 / 中转站 / 账号，或者要在并行窗口里跑不同的模型。
+**不适合**：只是偶尔换一把 key——`cmt token edit` 也行，但手敲 `export` 更省事。
 
 ---
 
@@ -1091,7 +1109,16 @@ subagent 是**某一个 Claude Code 会话内部**派生出来的工人。其余
 
 ### 配置解析级联
 
-优先级**高 → 低**。每一项都能说出自己来自哪一层。
+```mermaid
+flowchart TB
+    A["① 全局 config.json · defaults"] --> B["② token · tokens/名.json"]
+    B --> C["③ 路径绑定 · 最长前缀胜"]
+    C --> D["④ 项目 .cmt.json · 向上找最近一份"]
+    D --> E["⑤ 命令行参数"]
+    E --> F(["本次会话：cwd · token · baseUrl · models[0]"])
+```
+
+越靠下优先级越高。优先级**高 → 低**，每一项都能说出自己来自哪一层：
 
 | 要素 | 解析顺序（左 = 优先级最高） |
 |------|---------------------------|
@@ -2019,6 +2046,24 @@ rm -rf ~/.claude-multi-token     # Windows: rmdir /s %USERPROFILE%\.claude-multi
 
 ## 常见问题
 
+### 怎么让两个 Claude Code 同时用不同的 token？
+
+两条 `token add` 建两个身份，两条 `bind` 把两个目录各交给一个，然后在各自目录里 `cmt run`：
+
+```bash
+cmt token add corp     --token '${CORP_KEY}'     --base-url https://relay.example.com
+cmt token add deepseek --token '${DEEPSEEK_KEY}' --base-url https://api.deepseek.com/anthropic
+
+cmt bind D:/work/client-a --token corp
+cmt bind D:/work/client-b --token deepseek
+
+cd D:/work/client-a && cmt run     # 这个窗口接 corp
+cd D:/work/client-b && cmt run     # 这个窗口接 deepseek，并排开着
+```
+
+两个会话各有自己的 profile（`CLAUDE_CONFIG_DIR`）、会话历史和额度，互不串号。
+不想敲命令就裸跑 `cmt`：网页控制台里三个框建 token，向导再挑目录、勾模型。
+
 ### 这是 Anthropic 官方工具吗？
 
 不是。`cmt` 只是一个独立的启动器，启动你机器上已有的 `claude`。它不改 Claude Code、不 hook
@@ -2027,10 +2072,10 @@ rm -rf ~/.claude-multi-token     # Windows: rmdir /s %USERPROFILE%\.claude-multi
 
 ### 这跟我自己 export 环境变量有什么区别？
 
-export 一台电脑只有一份身份，shell 一开就定死。`cmt` 在启动时**按目录**解析身份，所以几个
-不同 token 的会话可以同时开着，一个 `export` 都不用敲。它还多做几件事：一个 token 一份
-profile、按 token 或路径维护模型优先级、把所有密钥打码的试运行、以及四要素缺失时直接失败
-并给出命令。
+手工 export 也能让两个终端各用一套，但每开一个窗口都得重来一遍，命令会留在 shell 历史里；
+一旦写进 `.bashrc` 或 `setx`，就变成全机共享、两个身份没法共存了。`cmt` 在启动时**按目录**
+解析身份，一个 `export` 都不用敲。它还多做几件事：一个 token 一份 profile、按 token 或路径
+维护模型优先级、把所有密钥打码的试运行、以及四要素缺失时直接失败并给出命令。
 
 ### 中转站模型名很怪，会坏吗？
 
@@ -2124,7 +2169,7 @@ bin → cli → core ← platform
 所以上面那句「例外只此一处」继续成立）。两半在一个 JSON 形状上会合，那个形状有测试逐键断言。
 
 ```bash
-npm test                         # node --test —— 1566 个测试，不联网、不需要 claude
+npm test                         # node --test —— 1700+ 个测试，不联网、不需要 claude
 node scripts/verify-ui-real.mjs  # 把面板的七条 Windows 事实（M1–M7）落盘到 ui-real-report.json
 ```
 
