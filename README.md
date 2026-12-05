@@ -46,7 +46,13 @@ cd D:/work/client-b && cmt run                # 再开一个，接 deepseek，�
 | **Token 池与花费** | 每个 key 一次最小真实请求探活，池子按策略挑号；调用数 / 输入 / 输出 / 花费从 Claude Code 已写下的本地记录里算。 |
 | **会话在场与消息信箱** | `cmt sessions` 把每个窗口标成 `live` / `ended` / `dead` 并带上未读数；`cmt resume` 用 `-c` 把关掉的窗口接回来；`cmt msg` 投一张便条，你说一声 agent 才会去读。 |
 
-**快速开始**——先确保 Claude Code 已安装（见[安装](#安装)）：
+**快速开始**——先确保 Claude Code 已安装（见[安装](#安装)）。两条路，任选一条：
+
+- **图形界面**：裸敲 `cmt` 打开[网页控制台](#添加一个-token)，**三个框**（名字 / 密钥 / 端点）建好
+  token；同一页的向导再挑目录、勾模型——模型清单直接向端点要，拉不到就手敲——第 4 步
+  **一次写两处**：全局 `config.json` 里的绑定，外加目录里一份 `.cmt.json`。SSH / 容器里没有
+  浏览器，用 `cmt ui`。
+- **命令行**：
 
 ```bash
 npm install -g .          # 在检出目录里装；这个包从未发布到 npm
@@ -54,8 +60,6 @@ cmt token add corp --token '${CORP_API_KEY}' --base-url https://relay.example.co
 cmt bind D:/work/client-a --token corp
 cmt run
 ```
-
-不想敲命令？裸敲 `cmt` 打开[网页控制台](#添加一个-token)——**三个框**建好 token，再顺手把目录、模型写进两处配置。SSH 下用 `cmt ui`，面板只需要一个终端。
 
 ---
 
@@ -230,6 +234,42 @@ cmt bind D:/work/client-a --token relay-a
 `cmt token edit <名字> --base-url <u>`、绑定层的 `--url`；控制台里则走向导第 2 步给这个身份
 挑一个「自定义地址」，第 4 步写入时写回 `tokens/<名字>.json`。
 
+### 模型清单：直接问端点
+
+能，就是一次 `GET`。控制台/面板的模型步骤、资源板块的「拉取」、启动前校验，发的是同一个请求：
+
+| 项 | 值 |
+|---|---|
+| URL | `{baseUrl}/models`——尾斜杠去掉后原样拼，**不额外加 `/v1`** |
+| 请求头 | `Authorization: Bearer <密钥>`、`Accept: application/json` |
+| 超时 | 控制台 / 面板 10 秒；启动前校验 2 秒 |
+| 缓存 | 没有，每次现拉 |
+
+**跨平台没有统一规范**，但常见的三种写法都认：
+
+```jsonc
+{ "data": [{ "id": "deepseek-flash", "pricing": { … } }] }   // 官方 / one-api
+{ "data": ["deepseek-flash"] }                               // 简化过的中转
+["deepseek-flash"]                                           // 裸数组
+```
+
+每项只认 `id`（字符串项直接当 id）；价格只顺路捡 OpenRouter 形态的 `pricing`，没报价格不算错。
+HTTP 200 也可能是错误体（`{"error": …}`）——那会把原文里那句话显示出来，而不是"没有模型"。
+
+**一处要提前知道的限制**：这个请求固定用 `Authorization: Bearer <密钥>`。Anthropic 官方 API 的
+`/v1/models` 要 `x-api-key`（外加 `anthropic-version`），所以官方端点多半拉不到清单——直接手敲
+模型 id（控制台 / 面板都能手输，命令行是 `cmt model set`）。中转站和按 Bearer 认证的内网网关
+通常没问题。
+
+想自己验证，不用进 `cmt`：
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/models" | head -c 400
+```
+
+拉不到是**常态**，不是故障：内网地址、没实现 `/models` 的老网关、或者上面那条认证差异都会让它
+失败。失败只影响"下拉框里有没有现成选项"——启动仍按你配置的模型走。
+
 ### 端点怎么填（官方、厂商、中转站、公司内网）
 
 **硬规则**：`baseUrl` 是 `POST {baseUrl}/v1/messages` 里的**前缀**。所以填到 `/v1/messages`
@@ -255,7 +295,8 @@ cmt bind D:/work/client-a --token relay-a
 文档为准。`env` 里的键值按原样注入；值写 `""` 表示删掉继承来的同名变量。
 
 **模型名由端点决定**，不是 `cmt` 定的：`cmt model set --token relay-a 'deepseek-flash[1m]'`。
-控制台与面板的模型下拉会尝试 `GET {baseUrl}/models`；内网、或者端点没实现这一条，就手敲 id。
+控制台与面板的模型下拉会尝试 `GET {baseUrl}/models`（细节见[模型清单：直接问端点](#模型清单直接问端点)）；
+内网、或者端点没实现这一条，就手敲 id。
 
 **验证三步**：
 

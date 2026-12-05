@@ -48,7 +48,15 @@ cd D:/work/client-b && cmt run                # ...and one wired to deepseek, si
 | **Token pool and cost** | Probe relay keys with one minimal request each, let the pool pick, and read calls / input / output / spend per model from the transcripts Claude Code already writes. |
 | **Session registry and mailbox** | `cmt sessions` shows every window as `live` / `ended` / `dead` with its unread count; `cmt resume` brings a closed one back with `-c`; `cmt msg` leaves a note the agent reads when you tell it to. |
 
-**Quick start** — Claude Code must already be installed (see [Install](#install)):
+**Quick start** — Claude Code must already be installed (see [Install](#install)). Two routes, pick one:
+
+- **Graphical**: bare `cmt` opens the [web console](#adding-a-token) — **three fields**
+  (name / secret / endpoint) and the token exists; the wizard on the same page then picks the
+  directory and ticks models — the list is requested from the endpoint itself, and you can type ids
+  by hand when it does not answer — and step 4 **writes two places at once**: the binding in the
+  global `config.json` plus a `.cmt.json` inside the directory. Over SSH or in a container, use
+  `cmt ui`.
+- **CLI**:
 
 ```bash
 npm install -g .          # from a checkout; the package was never published to npm
@@ -56,8 +64,6 @@ cmt token add corp --token '${CORP_API_KEY}' --base-url https://relay.example.co
 cmt bind D:/work/client-a --token corp
 cmt run
 ```
-
-Prefer clicking to typing? Bare `cmt` opens the [web console](#adding-a-token) — **three fields** and the token exists, then the same page wires up the directory and the model in both config layers. Under SSH use `cmt ui` instead; the panel needs nothing but a terminal.
 
 ---
 
@@ -245,6 +251,46 @@ The address does not have to be complete up front: add it later with
 `cmt token edit <name> --base-url <u>` or a binding's `--url`; in the console, give the identity a
 **custom address** in wizard step 2 and step 4 writes it back to `tokens/<name>.json`.
 
+### The model list: ask the endpoint
+
+Yes — it is one `GET`. The console/panel model step, the resource table's **Fetch** button and the
+pre-launch check all send the same request:
+
+| Item | Value |
+|---|---|
+| URL | `{baseUrl}/models` — trailing slashes trimmed, concatenated as-is, **no extra `/v1`** |
+| Headers | `Authorization: Bearer <secret>`, `Accept: application/json` |
+| Timeout | 10 s in the console/panel; 2 s for the pre-launch check |
+| Cache | none — fetched fresh every time |
+
+**There is no cross-platform standard**, but all three common shapes are understood:
+
+```jsonc
+{ "data": [{ "id": "deepseek-flash", "pricing": { … } }] }   // official / one-api
+{ "data": ["deepseek-flash"] }                               // simplified relay
+["deepseek-flash"]                                           // bare array
+```
+
+Only `id` is read (a plain string counts as the id); pricing is picked up only in OpenRouter's
+`pricing` shape, and a missing price is not an error. An HTTP 200 can still be an error body
+(`{"error": …}`) — its message is shown verbatim rather than "no models".
+
+**One limit worth knowing up front**: this request always uses `Authorization: Bearer <secret>`.
+Anthropic's official `/v1/models` wants `x-api-key` (plus `anthropic-version`), so the official
+endpoint usually yields no list — type the model ids by hand (the console and panel both accept
+typed ids; on the CLI it is `cmt model set`). Relays and intranet gateways that authenticate with
+Bearer normally work.
+
+To check without `cmt`:
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/models" | head -c 400
+```
+
+Not getting a list is **normal**, not a failure: an intranet address, an old gateway without
+`/models`, or the auth difference above all cause it. It only affects whether the dropdown has
+ready-made options — launches still use the models you configured.
+
 ### Filling in the endpoint (official, vendor, relay, corporate)
 
 **One hard rule**: `baseUrl` is the **prefix** in `POST {baseUrl}/v1/messages`. So stop
@@ -275,8 +321,9 @@ through `ANTHROPIC_CUSTOM_HEADERS` — see Claude Code's docs for the exact form
 
 **Model names come from the endpoint**, not from `cmt`:
 `cmt model set --token relay-a 'deepseek-flash[1m]'`. The console and panel try
-`GET {baseUrl}/models` for the dropdown; on an intranet, or when the endpoint does not implement
-that route, type the id by hand.
+`GET {baseUrl}/models` for the dropdown (details in
+[The model list](#the-model-list-ask-the-endpoint)); on an intranet, or when the endpoint does not
+implement that route, type the id by hand.
 
 **Three checks**:
 
