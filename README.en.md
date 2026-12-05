@@ -57,7 +57,7 @@ cmt bind D:/work/client-a --token corp
 cmt run
 ```
 
-Prefer clicking to typing? Bare `cmt` opens the [web console](#scenario-9-dont-want-to-memorize-commands) — pick a directory, a token and a model, and it writes both config layers at once. Under SSH use `cmt ui` instead; the panel needs nothing but a terminal.
+Prefer clicking to typing? Bare `cmt` opens the [web console](#adding-a-token) — **three fields** and the token exists, then the same page wires up the directory and the model in both config layers. Under SSH use `cmt ui` instead; the panel needs nothing but a terminal.
 
 ---
 
@@ -67,7 +67,7 @@ Prefer clicking to typing? Bare `cmt` opens the [web console](#scenario-9-dont-w
 |---|---|---|
 | [The problem](#the-problem-one-machine-one-claude-code-identity) | [Commands](#commands) | [In practice: five windows, five jobs](#in-practice-five-windows-five-jobs) |
 | [Install](#install) | [Configuration files](#configuration-files) | [Windows or subagents?](#windows-or-subagents) |
-| [Usage guide](#usage-guide) | [Model failover](#model-failover-why-its-manual) | [Design notes](./docs/design.md) |
+| [Usage guide](#usage-guide) · [Adding a token](#adding-a-token) | [Model failover](#model-failover-why-its-manual) | [Design notes](./docs/design.md) |
 | [What the flags change](#what-the-flags-actually-change) | [The token pool](#the-token-pool) | [FAQ](#faq) |
 | [Concepts](#concepts) | [Sessions and mailbox](#the-session-registry-and-the-mailbox) | [Pitfalls](#pitfalls) |
 | [Pairing tokens with endpoints](#pairing-tokens-with-endpoints) | [Security model](#security-model) · [Platform support](#platform-support) | [What cmt doesn't do](#what-cmt-doesnt-do) |
@@ -176,12 +176,132 @@ but newer is smoother.
 
 ---
 
+## Adding a token
+
+A token is **a name + a secret + an endpoint**. The name is the identity (it decides
+`profiles/<name>/`); the secret and endpoint go into `tokens/<name>.json`:
+
+```json
+{ "name": "relay-a", "authToken": "sk-...", "baseUrl": "https://relay.example.com" }
+```
+
+The model list, label and auth mode are optional and can be filled in later. All three entry points
+write the same file:
+
+| Entry point | Best for | How |
+|---|---|---|
+| **Web console** (recommended) | No flags to remember; wire up directory, identity and model in one pass | bare `cmt` |
+| **Full-screen panel** | SSH, containers, machines without a browser | `cmt ui` |
+| **CLI** | Scripts, bulk import, CI | `cmt token add …` |
+
+### Web console: three fields
+
+1. Bare `cmt`. A browser (or a chromeless app window) opens a local page — bound to `127.0.0.1`
+   with a per-run path token, so nobody else can reach it.
+2. Click **Resources** at the top, then **+ Add token** in the table header.
+3. Three fields: **name** (starts with a lowercase letter or digit; `-` and `_` allowed),
+   **secret** (a password field, dots the whole way), **server address (optional)**. Save.
+
+After saving, `tokens/<name>.json` exists on disk. The receipt shows **only the masked value**
+(`sk-****aaaa`) — the plaintext crosses exactly one POST. A duplicate name, an empty secret or an
+invalid address is rejected on the spot, and **not a single byte is written** on failure.
+
+To wire up a directory in the same pass, use the wizard on the same page: pick a directory →
+step 2 **+ New identity** (the same three fields) → step 3 tick models → step 4 landing. Step 4
+**writes two places at once**: a binding in the global `config.json`, plus a `.cmt.json` inside
+that directory — after which `cmt run` there carries this identity.
+
+### Full-screen panel: one key
+
+```bash
+cmt ui          # arrows to move, Enter to launch
+```
+
+Press `n` for the new-item wizard — the same four steps as the web console: directory → identity
+(the last row, **+ New token…**, takes a name / secret / endpoint) → models → landing. The panel
+stays where it is after a launch, so you can open the next session. Over SSH or in a container it
+is the only option.
+
+### CLI: two lines
+
+```bash
+cmt token add relay-a --token 'sk-...' --base-url https://relay.example.com
+cmt bind D:/work/client-a --token relay-a
+```
+
+The second line decides **which directory uses it**; without a binding you can still run
+`cmt run relay-a` for a single session. Flags on `token add`:
+
+| Flag | Effect |
+|---|---|
+| `--label <name>` | Display-only label (Chinese and spaces fine); **never part of the identity** |
+| `--auth-mode token\|key` | `token` (default) → `Authorization: Bearer`; `key` → `x-api-key` |
+| `--cwd <path>` | This token's default directory |
+| `${VAR}` | Both `--token` and `--base-url` accept a whole-string env reference — neither has to land on disk |
+
+The secret is stored in **plaintext** in `tokens/<name>.json`; if that bothers you, use a `${VAR}`
+reference and keep the value in the environment (see [Scenario 1](#scenario-1-get-one-token-working)).
+The address does not have to be complete up front: add it later with
+`cmt token edit <name> --base-url <u>` or a binding's `--url`; in the console, give the identity a
+**custom address** in wizard step 2 and step 4 writes it back to `tokens/<name>.json`.
+
+### Filling in the endpoint (official, vendor, relay, corporate)
+
+**One hard rule**: `baseUrl` is the **prefix** in `POST {baseUrl}/v1/messages`. So stop
+**before** `/v1/messages` and never include it. Whether to keep a trailing `/v1` is whatever the
+platform's docs say (most give a prefix without `/v1`). `cmt` hands the string to Claude Code
+verbatim — no joining, no rewriting.
+
+| Platform | What `baseUrl` looks like | Auth | Notes |
+|---|---|---|---|
+| **Anthropic official API** | `https://api.anthropic.com` | `--auth-mode key` | Official uses `x-api-key`; interactive mode prompts once for confirmation |
+| **Vendor's Anthropic-compatible endpoint** | e.g. `https://api.deepseek.com/anthropic` | default `token` | Copy the vendor's "use it in Claude Code" address verbatim; use the vendor's model ids too |
+| **Relay** (one-api / new-api / self-hosted proxy) | `https://relay.example.com`, sometimes with an `/api` or `/anthropic` prefix | default `token` | Almost all accept only `Authorization: Bearer` — which is the default |
+| **Corporate gateway** | `http://10.0.0.8:8080`, `https://llm.corp.example` | depends on the gateway | `cmt` only requires a non-empty string; certificate trust and reachability belong to the system and to Claude Code |
+
+**How to choose the auth mode**: if the docs say `Authorization: Bearer <key>`, keep the default
+`token`; if they say `x-api-key: <key>`, use `--auth-mode key`. When unsure, start with the default
+and switch on a 401 / 403.
+
+**The endpoint must speak Anthropic's Messages protocol**: `POST /v1/messages`, returning
+Anthropic's response shape. A relay or gateway that only speaks OpenAI's format
+(`/v1/chat/completions`) cannot be used directly — many relays serve both, so look for the
+"Anthropic" / "Claude Code" address in their docs. `cmt` is a launcher, not a protocol translator.
+
+**Extra headers or variables a gateway needs**: use the token's `env` field (the **Environment**
+button in the console's resource table, or edit `tokens/<name>.json`). Custom request headers go
+through `ANTHROPIC_CUSTOM_HEADERS` — see Claude Code's docs for the exact format. Everything in
+`env` is injected as-is; a value of `""` removes an inherited variable of the same name.
+
+**Model names come from the endpoint**, not from `cmt`:
+`cmt model set --token relay-a 'deepseek-flash[1m]'`. The console and panel try
+`GET {baseUrl}/models` for the dropdown; on an intranet, or when the endpoint does not implement
+that route, type the id by hand.
+
+**Three checks**:
+
+```bash
+cmt resolve             # the four elements + which layer each came from
+cmt run --print         # the full environment it would inject; not a single byte executes
+cmt pool check relay-a  # one real minimal request: POST {baseUrl}/v1/messages, max_tokens: 1
+```
+
+`cmt pool check` uses that token's own endpoint and auth mode, and records the result in the pool
+(harmless if you never use the pool — it is just a status, not a launch path).
+
+> **Using only an official subscription (web login) with no endpoint?** `cmt` resolves
+> "secret + endpoint" and requires both — that scenario is outside its scope.
+
+---
+
 ## Usage guide
 
 Organized by **what you actually want to do**. Every output below was captured from a real
 run, so you can copy the commands as-is.
 
 ### Scenario 1: get one token working
+
+The easier route is [Adding a token](#adding-a-token) — three fields in the web console, or `n` in the panel. What follows is the CLI equivalent.
 
 ```bash
 # 1. Describe a token (the key, and where it points)
@@ -448,6 +568,10 @@ red because one machine lacks claude.
 | Window opens but claude errors | The `claude` section of `cmt doctor`, then the non-ASCII path warning |
 
 ### Scenario 8: third-party model endpoints
+
+Addresses, auth modes and verification for every platform type (official API, vendor Anthropic
+endpoints, relays, corporate gateways) live in one place:
+[Filling in the endpoint](#filling-in-the-endpoint-official-vendor-relay-corporate).
 
 `cmt`'s job is to inject the right environment variables; **whether the endpoint works is the
 endpoint's business.** Two common noises from third-party Anthropic-compatible endpoints,
@@ -1095,6 +1219,9 @@ cmt --config ./sub/.cmt.json resolve
 
 Unreadable (bad JSON / bad schema) → **hard error**, never a silent skip.
 
+This file only pins an **existing** token; to create an identity see
+[Adding a token](#adding-a-token).
+
 ### Model priority list
 
 `models` is an **ordered priority list**. `models[0]` is the session's default model.
@@ -1155,6 +1282,9 @@ That split is the fulcrum of the whole model:
 ```bash
 cmt token add corp --token '${CORP_KEY}' --base-url https://relay.example.com
 ```
+
+Easier ways to create it (three fields in the web console, or `n` in the panel) are in
+[Adding a token](#adding-a-token).
 
 `baseUrl` in a token is a **default**, not a lock — the three places below can override it without
 touching the identity (the profile).

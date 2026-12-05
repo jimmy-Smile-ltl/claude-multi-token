@@ -205,6 +205,9 @@ const OK_DOMAINS = [
   'example.com', 'example.net', 'example.org',
   // 文档里确实引用到的公开站点（想加之前先问：这个域名真的非写出来不可吗？）
   'deepseek.com', 'claude.ai', 'no-color.org', 'nodejs.org',
+  // ★ `anthropic.com`：README 的「端点怎么填」一节必须写出**官方 API 的地址**，
+  //   否则"官方 vs 中转站"这件事只能靠读者猜。它是公开文档里的端点，不是内网。
+  'anthropic.com',
   // ★ `README*.md` 头部的徽章全部指向 shields.io：地址里带的是**仓库名与
   //   徽章文本**，没有密钥、没有内网信息，也不回传任何东西——它是**被读**的
   //   图片源，不是我们发请求的目标。放进白名单是为了让"徽章"这件事不必

@@ -55,7 +55,7 @@ cmt bind D:/work/client-a --token corp
 cmt run
 ```
 
-不想敲命令？裸敲 `cmt` 打开[网页控制台](#场景-9不想记命令)——选目录、选 token、选模型，一次写好两处配置。SSH 下用 `cmt ui`，面板只需要一个终端。
+不想敲命令？裸敲 `cmt` 打开[网页控制台](#添加一个-token)——**三个框**建好 token，再顺手把目录、模型写进两处配置。SSH 下用 `cmt ui`，面板只需要一个终端。
 
 ---
 
@@ -65,7 +65,7 @@ cmt run
 |---|---|---|
 | [它解决什么问题](#它解决什么问题) | [命令一览](#命令一览) | [实战：五个窗口、五个独立任务](#实战五个窗口五个独立任务) |
 | [安装](#安装) | [配置文件](#配置文件) | [多窗口还是 subagent](#多窗口还是-subagent) |
-| [使用指南](#使用指南) | [模型故障转移](#模型故障转移为什么是人工的) | [设计文档](./docs/design.zh-CN.md) |
+| [使用指南](#使用指南) · [添加一个 token](#添加一个-token) | [模型故障转移](#模型故障转移为什么是人工的) | [设计文档](./docs/design.zh-CN.md) |
 | [参数的实际效果](#参数的实际效果) | [Token 池](#token-池) | [常见问题](#常见问题) |
 | [核心概念](#核心概念) | [会话在场与消息信箱](#会话在场与消息信箱) | [坑](#坑) |
 | [组合多个 token 与 API 端点](#组合多个-token-与-api-端点) | [安全模型](#安全模型) · [平台支持](#平台支持) | [cmt 明确不做](#cmt-明确不做) |
@@ -168,11 +168,118 @@ node bin/cmt.js --help
 
 ---
 
+## 添加一个 token
+
+一个 token 就是 **一个名字 + 一把密钥 + 一个端点**。名字是身份（决定 `profiles/<名字>/`
+这份 profile），密钥和端点写进 `tokens/<名字>.json`：
+
+```json
+{ "name": "relay-a", "authToken": "sk-...", "baseUrl": "https://relay.example.com" }
+```
+
+模型列表、昵称、认证方式都可选，以后补也行。三个入口写的是同一份文件：
+
+| 入口 | 适合 | 怎么开 |
+|---|---|---|
+| **网页控制台**（推荐） | 不想记参数；顺手把目录、身份、模型一起配好 | 裸敲 `cmt` |
+| **全屏面板** | SSH / 容器 / 没有浏览器的机器 | `cmt ui` |
+| **命令行** | 脚本、批量、CI | `cmt token add …` |
+
+### 网页控制台：三个框
+
+1. 裸敲 `cmt`。浏览器（或一个没有地址栏的应用窗口）打开本地页面——只绑 `127.0.0.1`，
+   URL 里带一次性口令，别人访问不到。
+2. 点顶部 **「资源」**，再点表头 **「＋ 添加 token」**。
+3. 只有三个框：**名字**（小写字母/数字开头，可用 `-` / `_`）、**密钥**（密码框，全程圆点）、
+   **服务端地址（可选）**。保存。
+
+保存后磁盘上多一个 `tokens/<名字>.json`。回执里**只有打码值**（`sk-****aaaa`）——明文只在
+这一次 POST 里过一趟。名字重复、密钥为空、地址非法都会当场拒绝，**失败时一个字节都不写**。
+
+想连目录一起配好，就走同一页的向导：挑目录 → 第 2 步 **「＋ 新建身份」**（同样三个框）
+→ 第 3 步勾模型 → 第 4 步落点。第 4 步**一次写两处**：全局 `config.json` 里的绑定，
+外加那个目录里一份 `.cmt.json`——之后在那个目录里 `cmt run` 就带着这份身份。
+
+### 全屏面板：一个键
+
+```bash
+cmt ui          # 方向键移动，回车启动
+```
+
+按 `n` 开新建向导，四步与网页控制台相同：目录 → 身份（选末行 **「＋ 新建 token…」** 填名字 /
+密钥 / 端点）→ 模型 → 落点。面板启动后留在原地，可以接着开下一个会话。SSH 和容器里只有它可用。
+
+### 命令行：两行
+
+```bash
+cmt token add relay-a --token 'sk-...' --base-url https://relay.example.com
+cmt bind D:/work/client-a --token relay-a
+```
+
+第二行决定「在哪个目录用它」；不绑定也能用 `cmt run relay-a` 临时开一次。`token add` 的开关：
+
+| 开关 | 作用 |
+|---|---|
+| `--label <昵称>` | 展示用昵称（中文、空格都行），**不参与身份** |
+| `--auth-mode token\|key` | `token`（默认）→ `Authorization: Bearer`；`key` → `x-api-key` |
+| `--cwd <路径>` | 这个 token 的默认目录 |
+| `${VAR}` | `--token` 与 `--base-url` 都接受整串环境变量引用——密钥和端点都能不落盘 |
+
+密钥以**明文**存在 `tokens/<名字>.json` 里；介意就用 `${VAR}` 引用，让值留在环境变量里
+（见[场景 1](#场景-1第一次用先跑通一个-token)）。地址不必一次填全：之后可以用
+`cmt token edit <名字> --base-url <u>`、绑定层的 `--url`；控制台里则走向导第 2 步给这个身份
+挑一个「自定义地址」，第 4 步写入时写回 `tokens/<名字>.json`。
+
+### 端点怎么填（官方、厂商、中转站、公司内网）
+
+**硬规则**：`baseUrl` 是 `POST {baseUrl}/v1/messages` 里的**前缀**。所以填到 `/v1/messages`
+**之前**；不要带 `/v1/messages`。带不带 `/v1` 以平台文档为准（多数平台给的是不带 `/v1` 的前缀）。
+`cmt` 把这个字符串原样交给 Claude Code，不拼接、不改写。
+
+| 平台 | `baseUrl` 长什么样 | 认证 | 注意 |
+|---|---|---|---|
+| **Anthropic 官方 API** | `https://api.anthropic.com` | `--auth-mode key` | 官方走 `x-api-key`；交互模式会弹一次确认框 |
+| **厂商的 Anthropic 兼容端点** | `https://api.deepseek.com/anthropic` 这类 | 默认 `token` | 照厂商「在 Claude Code 里接入」的文档原样抄；模型 id 也用厂商的 |
+| **中转站**（one-api / new-api / 自建反代） | `https://relay.example.com`，有的带 `/api`、`/anthropic` 前缀 | 默认 `token` | 绝大多数只认 `Authorization: Bearer`——默认模式就是它 |
+| **公司内网网关** | `http://10.0.0.8:8080`、`https://llm.corp.example` | 看网关 | `cmt` 不校验协议，只要求非空；证书信任与网络可达性由系统和 Claude Code 那一层决定 |
+
+**认证怎么判断**：平台文档写 `Authorization: Bearer <key>` → 用默认 `token`；写
+`x-api-key: <key>` → `--auth-mode key`。不确定先用默认，401 / 403 再换。
+
+**端点必须说 Anthropic Messages 协议**：`POST /v1/messages`，返回 Anthropic 的响应格式。
+只提供 OpenAI 格式（`/v1/chat/completions`）的中转站或内网网关不能直接接——很多中转站同时
+提供两种，认准文档里 “Anthropic” / “Claude Code” 那一组地址。`cmt` 是启动器，不做协议转换。
+
+**网关要额外请求头或变量**：用 token 的 `env` 字段（控制台资源表的「环境」按钮，或手改
+`tokens/<名字>.json`）。自定义请求头走 `ANTHROPIC_CUSTOM_HEADERS`——格式以 Claude Code
+文档为准。`env` 里的键值按原样注入；值写 `""` 表示删掉继承来的同名变量。
+
+**模型名由端点决定**，不是 `cmt` 定的：`cmt model set --token relay-a 'deepseek-flash[1m]'`。
+控制台与面板的模型下拉会尝试 `GET {baseUrl}/models`；内网、或者端点没实现这一条，就手敲 id。
+
+**验证三步**：
+
+```bash
+cmt resolve             # 四要素 + 每一项来自哪一层
+cmt run --print         # 将要注入的完整环境；一个字节都不执行
+cmt pool check relay-a  # 真发一次最小请求：POST {baseUrl}/v1/messages，max_tokens: 1
+```
+
+`cmt pool check` 用的是这个 token 自己的端点与认证方式；探测结果会顺手登记进池（不想入池也无妨，
+那只是一条状态，不改变启动路径）。
+
+> **只用官方订阅（网页登录）、不打算配端点？** `cmt` 按「密钥 + 端点」解析，四要素缺一不可——
+> 这个场景不在它的范围内。
+
+---
+
 ## 使用指南
 
 下面按**你实际想干的事**组织。每条命令的输出都是真机跑出来的，可以直接照抄。
 
 ### 场景 1：第一次用，先跑通一个 token
+
+更省事的入口见[添加一个 token](#添加一个-token)——网页控制台三个框，或者面板里按一下 `n`。下面是命令行的等价操作。
 
 ```bash
 # 1. 描述一个 token（密钥 + 端点）
@@ -425,6 +532,9 @@ cmt doctor --cwd D:/work/client-a
 | 会话开了但 claude 报错 | `cmt doctor` 看 `claude` 探测那节；再看非 ASCII 路径警告 |
 
 ### 场景 8：用第三方模型端点
+
+各类平台（官方 API、厂商 Anthropic 兼容端点、中转站、公司内网）的地址、认证方式与验证方法，
+统一写在[端点怎么填](#端点怎么填官方厂商中转站公司内网)。
 
 `cmt` 只负责把环境变量注入对，**端点能不能用是端点的事**。第三方 Anthropic 兼容端点
 常见两种噪音，都不是 `cmt` 的问题：
@@ -986,6 +1096,8 @@ cmt --config ./sub/.cmt.json resolve
 
 读不了（JSON 非法 / schema 错）→ **硬报错**，不静默跳过。
 
+这份文件只钉一个**已经存在的** token；建新身份去[添加一个 token](#添加一个-token)。
+
 ### 模型优先级列表
 
 `models` 是**有序优先级表**，`models[0]` 就是本次会话的默认模型。
@@ -1044,6 +1156,8 @@ cmt --config ./sub/.cmt.json resolve
 ```bash
 cmt token add corp --token '${CORP_KEY}' --base-url https://relay.example.com
 ```
+
+更省事的建法（网页控制台三个框、面板按 `n`）见[添加一个 token](#添加一个-token)。
 
 `baseUrl` 写在 token 里是**默认值**，不是锁死——下面三处都能覆盖它，而身份（profile）不动。
 
