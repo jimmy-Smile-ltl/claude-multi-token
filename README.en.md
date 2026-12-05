@@ -76,14 +76,14 @@ cmt run
 
 ## Contents
 
-| Start here | Reference | Background |
+| Read through | Look up | Background |
 |---|---|---|
 | [Quick start](#quick-start) · [The problem](#the-problem-one-machine-one-claude-code-identity) | [Commands](#commands) | [In practice: five windows, five jobs](#in-practice-five-windows-five-jobs) |
 | [Install](#install) · [Adding a token](#adding-a-token) | [Configuration files](#configuration-files) | [Windows or subagents?](#windows-or-subagents) |
-| [Usage guide](#usage-guide) | [Model failover](#model-failover-why-its-manual) | [Design notes](./docs/design.md) |
-| [Concepts](#concepts) | [The token pool](#the-token-pool) | [FAQ](#faq) |
-| [What the flags change](#what-the-flags-actually-change) · [Pairing tokens with endpoints](#pairing-tokens-with-endpoints) | [Sessions and mailbox](#the-session-registry-and-the-mailbox) | [Pitfalls](#pitfalls) |
-| [Platform support](#platform-support) · [Security model](#security-model) | [What cmt doesn't do](#what-cmt-doesnt-do) | [See also](#see-also) |
+| [Usage guide](#usage-guide) | [Model failover](#model-failover-why-its-manual) | [Pitfalls](#pitfalls) |
+| [What the flags change](#what-the-flags-actually-change) | [The token pool](#the-token-pool) | [FAQ](#faq) |
+| [Concepts](#concepts) · [Pairing tokens with endpoints](#pairing-tokens-with-endpoints) | [Sessions and mailbox](#the-session-registry-and-the-mailbox) | [Design notes](./docs/design.md) · [See also](#see-also) |
+| [Platform support](#platform-support) · [Security model](#security-model) | [What cmt doesn't do](#what-cmt-doesnt-do) | [License](#license) |
 
 ---
 
