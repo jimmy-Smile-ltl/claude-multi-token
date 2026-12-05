@@ -1741,10 +1741,12 @@ Config
   cmt bind <path> [--token <t>] [--url <u>] [--model <id>]
   cmt bind ls [--json]
   cmt bind rm <path>
-  cmt token add <name> --token <t> [--base-url <u>] [--cwd <p>] [--auth-mode token|key] [--no-probe]
+  cmt token add <name> --token <t> [--base-url <u>] [--cwd <p>] [--auth-mode token|key]
+                             [--label <nickname>] [--no-probe]
   cmt token rm <name> [--purge] [--yes]
   cmt token show <name>
   cmt token edit <name> [--token <v>] [--base-url <u>] [--cwd <p>] [--auth-mode token|key]
+                             [--label <nickname>]
 
 Models
   cmt model ls [<path>|<token>] [--json]

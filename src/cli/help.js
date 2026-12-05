@@ -46,10 +46,14 @@ export const COMMANDS_HELP = `
   bind ls [--json]         列出全部绑定
   bind rm <path>           删除一条绑定
   token add <name> --token <t> [--base-url <u>] [--cwd <path>] [--auth-mode token|key]
+                           [--label <昵称>] [--no-probe]
+                           建完**顺手自检**：向端点要一次模型清单并打印；
+                           --no-probe 跳过（离线 / 端点还没起来时用）
   token rm <name> [--purge] [--yes]
                            默认**保留** profile（登录态与会话历史）；--purge 才连它一起删
   token show <name>        token 打码显示：sk-****abcd
   token edit <name> [--token <v>] [--base-url <u>] [--cwd <p>] [--auth-mode token|key]
+                           [--label <昵称>]（空串 = 清除昵称）
                            ★ 改凭证/端点但不动 profile 目录 → 会话历史保留，claude -c 依然有效
 
 模型（人工故障转移）

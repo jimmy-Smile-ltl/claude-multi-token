@@ -1576,10 +1576,12 @@ Redis 的机器根本感知不到这个功能的存在。
   cmt bind <路径> [--token <t>] [--url <u>] [--model <id>]
   cmt bind ls [--json]
   cmt bind rm <路径>
-  cmt token add <name> --token <t> [--base-url <u>] [--cwd <p>] [--auth-mode token|key] [--no-probe]
+  cmt token add <name> --token <t> [--base-url <u>] [--cwd <p>] [--auth-mode token|key]
+                             [--label <昵称>] [--no-probe]
   cmt token rm <name> [--purge] [--yes]
   cmt token show <name>
   cmt token edit <name> [--token <v>] [--base-url <u>] [--cwd <p>] [--auth-mode token|key]
+                             [--label <昵称>]
 
 模型
   cmt model ls [<路径>|<token>] [--json]
